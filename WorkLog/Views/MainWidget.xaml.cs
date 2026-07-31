@@ -95,6 +95,7 @@ public partial class MainWidget : Window
 
     private void OnLoaded(object sender, RoutedEventArgs e)
     {
+        RefreshAll();   // 先刷新数据再淡入：首屏即真实条数/标题，而非 XAML 默认值
         FadeIn();
     }
 
