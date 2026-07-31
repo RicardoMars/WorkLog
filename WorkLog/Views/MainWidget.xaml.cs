@@ -33,8 +33,12 @@ public partial class MainWidget : Window
     private DateTime _lastInteractionAt;
     private bool _allowDirectClose;
 
-    /// <summary>SummaryWindow 单例（todo 7 接线：窗口实例复用，类型经反射防崩占位）。</summary>
-    private static Window? _summaryWindow;
+    /// <summary>
+    /// SummaryWindow 共享单例（托盘与便签共用同一窗口实例）：由 MainWidget.OpenSummary 与
+    /// TrayService.OpenSummary 读写；Owner/SelectedTab 由各调用方设置。窗口关闭后引用
+    /// 保留（IsVisible=false），下次打开时以新实例替换。
+    /// </summary>
+    public static Window? SharedSummaryWindow { get; set; }
 
     public MainWidget()
     {
@@ -295,7 +299,7 @@ public partial class MainWidget : Window
         return node as T;
     }
 
-    // ---- 统计行 / 按钮行 → SummaryWindow（todo 7 接线：占位防崩 + 单例复用）----
+    // ---- 统计行 / 按钮行 → SummaryWindow（单例复用，与托盘共用 SharedSummaryWindow）----
 
     private void OnStatsWeekClick(object sender, RoutedEventArgs e)
     {
@@ -314,41 +318,31 @@ public partial class MainWidget : Window
     private void OnMonthSummaryClick(object sender, RoutedEventArgs e) => OpenSummary("month");
 
     /// <summary>
-    /// todo 7 接线：打开 SummaryWindow 并选择对应 Tab（窗口实例单例复用）。
-    /// SummaryWindow 尚不存在时仅记录、不崩溃（防崩占位）。
-    /// 契约：todo 7 的 Views.SummaryWindow 需为带无参构造的 Window，且暴露
-    /// public string SelectedTab { get; set; }（"week"/"month"）。
+    /// 打开 SummaryWindow 并选择对应 Tab（窗口实例单例复用，与 TrayService.OpenSummary
+    /// 共用 MainWidget.SharedSummaryWindow）。契约：Views.SummaryWindow 为带无参构造的
+    /// Window，暴露 public string SelectedTab { get; set; }（"week"/"month"）。
     /// </summary>
     private void OpenSummary(string tab)
     {
-        var type = Type.GetType("WorkLog.Views.SummaryWindow, WorkLog");
-        if (type is null)
+        var win = SharedSummaryWindow;
+        if (win is not { IsVisible: true })
         {
-            System.Diagnostics.Debug.WriteLine($"[worklog] SummaryWindow 未实现（todo 7），忽略 '{tab}' 点击");
-            return;
+            win = new SummaryWindow();
+            SharedSummaryWindow = win;
+            win.Owner = this;
+            win.Show();
         }
-        try
+        else
         {
-            if (_summaryWindow is not { IsVisible: true } win)
+            if (win.WindowState == WindowState.Minimized)
             {
-                _summaryWindow = (Window)Activator.CreateInstance(type)!;
-                _summaryWindow.Owner = this;
-                _summaryWindow.Show();
+                win.WindowState = WindowState.Normal;
             }
-            else
-            {
-                win = _summaryWindow;
-                if (win.WindowState == WindowState.Minimized)
-                {
-                    win.WindowState = WindowState.Normal;
-                }
-                win.Activate();
-            }
-            type.GetProperty("SelectedTab")?.SetValue(_summaryWindow, tab);
+            win.Activate();
         }
-        catch (Exception ex)
+        if (win is SummaryWindow summary)
         {
-            System.Diagnostics.Debug.WriteLine($"[worklog] OpenSummary 失败：{ex.Message}");
+            summary.SelectedTab = tab;
         }
     }
 
