@@ -5,10 +5,11 @@ using WorkLog.Views;
 namespace WorkLog.Services;
 
 /// <summary>
-/// 全局热键服务（todo 9）：Ctrl+Alt+L 唤起便签并聚焦输入框。
-/// P/Invoke RegisterHotKey(id=0x0001, MOD_CONTROL|MOD_ALT, vk=0x4C)，经
-/// HwndSource.AddHook 处理 WM_HOTKEY。注册失败 → 通知 TrayService 气泡
-/// （全应用唯一通知场景），不崩溃，其余功能正常。
+/// 全局热键服务：从 settings.json 读取组合键（默认 Ctrl+Alt+L）唤起便签并聚焦输入框。
+/// 支持 "Ctrl+Alt+L" 格式（Ctrl/Alt/Shift 修饰键 + 单字母/数字键），解析失败回退默认。
+/// P/Invoke RegisterHotKey(id=0x0001, MOD_*, vk)，经 HwndSource.AddHook 处理
+/// WM_HOTKEY。注册失败 → 通知 TrayService 气泡（全应用唯一通知场景），不崩溃，
+/// 其余功能正常。
 /// 唤起行为（Metis F3）：用户主动唤起是"不置顶"的唯一例外——Hidden → Show()，
 /// SetForegroundWindow + Activate，聚焦输入框；随后 Deactivated 事件自动重钉回底。
 /// 契约（Metis F9）：热键修改在 settings.json 后下次启动生效，无热重载。
@@ -19,11 +20,15 @@ public sealed class HotkeyService : IDisposable
     private const int HotkeyId = 0x0001;
     private const uint ModControl = 0x0002;
     private const uint ModAlt = 0x0001;
-    private const uint VkL = 0x4C;          // 'L'：Ctrl+Alt+L
+    private const uint ModShift = 0x0004;
+    private const uint VkL = 0x4C;          // 'L'：Ctrl+Alt+L 默认
+    private const string DefaultHotkeySpec = "Ctrl+Alt+L";
     private const int WmHotkey = 0x0312;
 
     private readonly MainWidget _widget;
     private readonly TrayService _tray;
+    private uint _modifiers;
+    private uint _vk;
     private IntPtr _hwnd;
     private HwndSource? _source;
     private bool _registered;
@@ -37,10 +42,66 @@ public sealed class HotkeyService : IDisposable
     [DllImport("user32.dll")]
     private static extern bool SetForegroundWindow(IntPtr hWnd);
 
-    public HotkeyService(MainWidget widget, TrayService tray)
+    public HotkeyService(MainWidget widget, TrayService tray, SettingsData settings)
     {
         _widget = widget;
         _tray = tray;
+        // 契约（Metis F9）：热键只解析一次（启动时），settings.json 修改后下次启动生效。
+        ParseHotkey(settings.Hotkey);
+    }
+
+    /// <summary>生效热键的规范描述（如 "Ctrl+Alt+K"，供诊断/证据输出）。</summary>
+    public string EffectiveHotkey { get; private set; } = DefaultHotkeySpec;
+
+    /// <summary>
+    /// 解析 "Ctrl+Alt+L" 格式热键：Ctrl/Alt/Shift 修饰键（大小写不敏感）+ 单个字母/数字键。
+    /// 解析失败（未知令牌、无修饰键、键位缺失或非法）回退默认 Ctrl+Alt+L。
+    /// 字母/数字的 VK 码与其 ASCII 码一致，无需查表。
+    /// </summary>
+    private void ParseHotkey(string spec)
+    {
+        uint modifiers = 0;
+        var keys = new List<string>();
+        foreach (var token in (spec ?? string.Empty)
+                     .Split('+', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        {
+            switch (token.ToLowerInvariant())
+            {
+                case "ctrl":
+                case "control":
+                    modifiers |= ModControl;
+                    break;
+                case "alt":
+                    modifiers |= ModAlt;
+                    break;
+                case "shift":
+                    modifiers |= ModShift;
+                    break;
+                default:
+                    keys.Add(token);
+                    break;
+            }
+        }
+
+        bool valid = modifiers != 0 && keys.Count == 1 && keys[0].Length == 1 &&
+                     char.IsLetterOrDigit(keys[0][0]);
+        if (valid)
+        {
+            _modifiers = modifiers;
+            _vk = (uint)char.ToUpperInvariant(keys[0][0]);
+            var parts = new List<string>();
+            if ((_modifiers & ModControl) != 0) parts.Add("Ctrl");
+            if ((_modifiers & ModAlt) != 0) parts.Add("Alt");
+            if ((_modifiers & ModShift) != 0) parts.Add("Shift");
+            parts.Add(keys[0].ToUpperInvariant());
+            EffectiveHotkey = string.Join("+", parts);
+        }
+        else
+        {
+            _modifiers = ModControl | ModAlt;
+            _vk = VkL;
+            EffectiveHotkey = DefaultHotkeySpec;
+        }
     }
 
     /// <summary>
@@ -51,7 +112,7 @@ public sealed class HotkeyService : IDisposable
     {
         _hwnd = new WindowInteropHelper(_widget).Handle;
         _source = HwndSource.FromHwnd(_hwnd);
-        _registered = _source is not null && RegisterHotKey(_hwnd, HotkeyId, ModControl | ModAlt, VkL);
+        _registered = _source is not null && RegisterHotKey(_hwnd, HotkeyId, _modifiers, _vk);
         if (_registered)
         {
             _source!.AddHook(WndProc);

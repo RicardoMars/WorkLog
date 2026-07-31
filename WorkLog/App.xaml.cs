@@ -174,7 +174,8 @@ public partial class App : Application
         {
             return;
         }
-        _hotkey = new HotkeyService(widget, _tray);
+        // 契约（Metis F9）：热键从 settings.json 读取，启动时解析一次，修改后下次启动生效。
+        _hotkey = new HotkeyService(widget, _tray, new SettingsService().Load());
         _hotkey.Register();
     }
 
