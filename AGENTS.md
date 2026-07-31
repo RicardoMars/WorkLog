@@ -6,7 +6,14 @@ Windows 桌面便签小工具（吸附桌面、回车即存、托盘常驻、周
 ## 构建 / 运行
 
 - 构建（Debug）：`dotnet build WorkLog.sln -c Debug`
-- 运行：`dotnet run --project WorkLog`
+- 构建（Release，须 0 警告）：`dotnet build WorkLog.sln -c Release`
+- 运行（Debug）：`dotnet run --project WorkLog`
+- 运行（Release exe）：`D:\OpenCode\WorkLog\WorkLog\bin\Release\net8.0-windows\WorkLog.exe`
+  （构建前必须先 `Stop-Process -Name WorkLog`——运行中实例锁定 exe 会致 MSB3021/MSB3027 构建失败）
+- 调试参数：`WorkLog.exe --seed <json路径>`——预置数据专用：在单实例检查**之前**执行，
+  用独立短生命周期 DB 连接逐条写入 `[{"ts":"2026-07-25 09:00:00","content":"上周条目"}]`
+  后立即退出（不获取 Mutex、不弹窗口）；ts 为本地时间（容错 `T` 分隔符），损坏 JSON 写入 0 条不崩溃，
+  文件缺失以非零退出码结束。正常启动无该参数则完全惰性。
 - 发布（可选）：`dotnet publish WorkLog -c Release`
 
 ## 测试
@@ -18,7 +25,10 @@ Windows 桌面便签小工具（吸附桌面、回车即存、托盘常驻、周
 ## 数据 / 设置路径
 
 - SQLite 数据库：`%APPDATA%\WorkLog\worklog.db`（目录不存在时先 `Directory.CreateDirectory`）
-- 设置文件：`%APPDATA%\WorkLog\settings.json`
+- 设置文件：`%APPDATA%\WorkLog\settings.json`（字段：Hotkey、WindowX/WindowY、AutoStart；
+  缺失/损坏回退默认值并重建；AutoStart 是开机自启的唯一事实来源）
+- 开机自启注册表：`HKCU\Software\Microsoft\Windows\CurrentVersion\Run` 值 `WorkLog`（带引号的 exe 路径）
+- 应用启动即自动重建上述目录/库/设置（冷启动无需人工干预）
 
 ## 代码约定（WPF + WinForms 双启用）
 
@@ -36,16 +46,17 @@ Windows 桌面便签小工具（吸附桌面、回车即存、托盘常驻、周
 
 - `tools\make_icon.ps1`：重新生成 `WorkLog\Assets\app.ico`（System.Drawing 自绘，多尺寸 16/32/48/256）。
 - `tools\smoke.ps1`：GUI 冒烟验证工具，子命令：
-  - `screenshot -Out <png> [-Region x,y,w,h]`（全虚拟屏或区域截图）
-  - `windowrect -Find <条件>`（UIA 定位窗口 → GetWindowRect，输出 `x,y,w,h` 物理像素）
+  - `screenshot -Out <png> [-Region x,y,w,h]`：全虚拟屏或区域截图（物理像素）
+  - `windowrect -Find <条件>`：UIA 定位窗口 → GetWindowRect，输出 `x,y,w,h` 物理像素矩形
   - `pixels -Image <png> -WindowRect x,y,w,h -Points "x,y@断言[; ...]" [-Avg N] [-CardStyle gradient|acrylic] [-BaseImage <baseline>] [-JsonOut <json>]`
     （断言：`alpha[lo,hi]` 相对局部桌面参考色加权推导、`~hex+-tol` 近似色、`|RGB|<=n` 对参考色逐通道差值；
     `-BaseImage` 用无窗口时的桌面截图作精确参考，抗花壁纸；参考色默认取采样点同 Y、卡片左缘外 24px 无投影带）
-  - `sendkeys -Text "<载荷>"`（非 ASCII 自动剪贴板粘贴；`{LWIN}d` 走 keybd_event）
-  - `uia -Find <条件> | -Invoke <条件>`（条件：`Name:`/`AutomationId:`/`ClassName:`/`ProcessId:`/`Focused:true`）
-  - `mouse -Move x,y | -Click [x,y] | -Drag x1,y1,x2,y2`
-  - `zorder -Find <条件>`（EnumWindows 断言为最后可见非桌面窗口）
-  - `setresolution -Width w -Height h | -Restore`
+  - `sendkeys -Text "<载荷>"`：发送按键/文本（非 ASCII 自动走剪贴板粘贴；`{LWIN}d`/`{LWIN}b` 走 keybd_event）
+  - `uia -Find <条件>`：UIA 定位窗口/控件；`uia -Invoke <条件>`：触发按钮/菜单项
+    （条件：`Name:`/`AutomationId:`/`ClassName:`/`ProcessId:`/`Focused:true`）
+  - `mouse -Move x,y | -Click [x,y] | -Drag x1,y1,x2,y2`：真实鼠标驱动（悬停/点击/拖动）
+  - `zorder -Find <条件>`：EnumWindows 断言目标窗口为最后可见非桌面窗口
+  - `setresolution -Width w -Height h | -Restore`：切换/还原显示分辨率（测试专用，用后必还原）
   - 脚本自带 DPI 前置（PER_MONITOR_AWARE_V2，失败回退并校验 100% 缩放），全程物理像素单一坐标空间。
 - 注意：`.ps1` 脚本须保持 ASCII 编码（PowerShell 5.1 按 ANSI 解析无 BOM 文件），注释用英文。
 

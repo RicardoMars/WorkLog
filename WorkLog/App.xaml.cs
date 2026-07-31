@@ -1,3 +1,4 @@
+using System.IO;
 using System.Threading;
 using System.Windows;
 using System.Windows.Threading;
@@ -9,8 +10,8 @@ using Application = System.Windows.Application;
 namespace WorkLog;
 
 /// <summary>
-/// 应用入口（todo 8/9 装配）：单实例检查（Mutex + 命名事件唤起）→ 开机自启确保
-/// （Settings.AutoStart 唯一事实来源）→ 托盘常驻 → 全局热键注册。
+/// 应用入口（todo 8/9/10 装配）：--seed 调试参数（最先执行）→ 单实例检查（Mutex + 命名事件唤起）
+/// → 开机自启确保（Settings.AutoStart 唯一事实来源）→ 托盘常驻 → 全局热键注册。
 /// ShutdownMode=OnExplicitShutdown——仅托盘"退出"结束进程；便签窗口无边框无关闭按钮，
 /// 隐藏/显示完全由托盘与热键驱动。
 /// 契约（Metis F9）：热键/自启修改在 settings.json 后下次启动生效，无热重载。
@@ -28,6 +29,14 @@ public partial class App : Application
 
     protected override void OnStartup(StartupEventArgs e)
     {
+        // --seed 调试参数最先执行（单实例检查之前）：用独立短生命周期连接逐条写入后立即
+        // 退出——不获取 Mutex、不触发显示信号、不创建任何窗口，避免与运行中实例互撞；
+        // 正常启动无该参数则完全惰性。
+        if (TryHandleSeedArg(e.Args))
+        {
+            return;
+        }
+
         // 单实例检查必须先于 base.OnStartup：StartupUri 的 MainWidget 在 base.OnStartup
         // 内创建，二次启动绝不能产生第二个窗口（即使一闪而过）。
         if (!TryAcquireSingleInstance())
@@ -48,6 +57,41 @@ public partial class App : Application
         // MainWidget（StartupUri）在 OnStartup 返回后才创建：等 ApplicationIdle 时
         // 其 hWnd 已就绪（SourceInitialized 已触发），再注册全局热键。
         Dispatcher.BeginInvoke(RegisterHotkeyWhenReady, DispatcherPriority.ApplicationIdle);
+    }
+
+    /// <summary>
+    /// 解析 --seed &lt;json路径&gt;（args 中任意位置，大小写不敏感）。存在则执行预置写入并
+    /// 退出；无该参数返回 false，正常启动完全惰性。损坏 JSON 由 SeedLoader 内部兜底（0 条）；
+    /// 文件缺失视为调用错误，非零退出以便脚本感知。
+    /// </summary>
+    private static bool TryHandleSeedArg(string[] args)
+    {
+        string? seedPath = null;
+        for (int i = 0; i < args.Length - 1; i++)
+        {
+            if (string.Equals(args[i], "--seed", StringComparison.OrdinalIgnoreCase))
+            {
+                seedPath = args[i + 1];
+                break;
+            }
+        }
+        if (seedPath is null)
+        {
+            return false;
+        }
+
+        try
+        {
+            var store = new EntryStore(); // 构造即 CreateDirectory + 建表。
+            SeedLoader.LoadFromFile(store, seedPath);
+            Environment.Exit(0);
+        }
+        catch (IOException)
+        {
+            // 文件缺失/不可读：调试辅助失败即失败退出，不弹窗、不启动主流程。
+            Environment.Exit(1);
+        }
+        return true;
     }
 
     /// <summary>
