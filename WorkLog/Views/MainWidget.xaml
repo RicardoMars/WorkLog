@@ -15,6 +15,68 @@
         AutomationProperties.AutomationId="MainWidget"
         Loaded="OnLoaded"
         SourceInitialized="OnSourceInitialized">
+    <Window.Resources>
+        <!-- 今日条目行模板：时间 + 内容 + 悬停 ×（× 常驻可视树，仅透明度由 hover 控制——
+             自动化可 uia -Invoke AutomationId:BtnDelete 直接触发，无需真实悬停）；
+             点击 × 后该行内联切换为 删除？[删除][取消] 确认态（BtnDeleteConfirm/Cancel）。 -->
+        <DataTemplate x:Key="EntryItemTemplate">
+            <Border x:Name="RowRoot"
+                    Background="Transparent"
+                    CornerRadius="8"
+                    Padding="6,3"
+                    Margin="0,1,0,1"
+                    MouseEnter="OnRowMouseEnter"
+                    MouseLeave="OnRowMouseLeave">
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <StackPanel Grid.Column="0"
+                                x:Name="NormalContent"
+                                Orientation="Horizontal"
+                                VerticalAlignment="Center">
+                        <TextBlock Text="{Binding Timestamp, StringFormat={}{0:HH:mm}}"
+                                   Foreground="{StaticResource TextSecondaryBrush}" />
+                        <TextBlock Text="{Binding Content}"
+                                   Margin="10,0,0,0"
+                                   TextTrimming="CharacterEllipsis" />
+                    </StackPanel>
+                    <Button Grid.Column="1"
+                            x:Name="DeleteButton"
+                            Content="×"
+                            FontSize="16"
+                            Padding="4,0"
+                            Margin="6,0,0,0"
+                            VerticalAlignment="Center"
+                            AutomationProperties.AutomationId="BtnDelete"
+                            Click="OnDeleteClick"
+                            Tag="{Binding Id}"
+                            Opacity="0" />
+                    <StackPanel Grid.Column="1"
+                                x:Name="ConfirmContent"
+                                Orientation="Horizontal"
+                                VerticalAlignment="Center"
+                                Visibility="Collapsed">
+                        <TextBlock Text="删除？"
+                                   Margin="0,0,8,0"
+                                   Foreground="{StaticResource TextSecondaryBrush}" />
+                        <Button Content="删除"
+                                Padding="8,2"
+                                Margin="0,0,4,0"
+                                AutomationProperties.AutomationId="BtnDeleteConfirm"
+                                Click="OnDeleteConfirmClick"
+                                Tag="{Binding Id}" />
+                        <Button Content="取消"
+                                Padding="8,2"
+                                AutomationProperties.AutomationId="BtnDeleteCancel"
+                                Click="OnDeleteCancelClick"
+                                Tag="{Binding Id}" />
+                    </StackPanel>
+                </Grid>
+            </Border>
+        </DataTemplate>
+    </Window.Resources>
     <!-- 便签卡片：透明窗口内 32px 透明环（投影空间，须 >= BlurRadius 24 + ShadowDepth 3） -->
     <Grid>
         <Border x:Name="CardBorder"
@@ -28,19 +90,79 @@
                           VerticalScrollBarVisibility="Auto"
                           HorizontalScrollBarVisibility="Disabled">
                 <StackPanel Margin="18,16,18,16">
-                    <!-- 标题行 = 拖动区：整行宽度都可按下拖动（Transparent 背景扩大命中区） -->
-                    <TextBlock Text="📋 工作日志"
+                    <!-- 标题行 = 拖动区：整行宽度都可按下拖动（Transparent 背景扩大命中区）；
+                         文案由代码动态生成（📋 工作日志 · M月d日 周X · N 条）。 -->
+                    <TextBlock x:Name="TitleText"
                                FontSize="{StaticResource FontSizeTitle}"
                                FontWeight="SemiBold"
                                HorizontalAlignment="Stretch"
                                Background="Transparent"
                                Cursor="SizeAll"
                                MouseLeftButtonDown="OnHeaderMouseLeftButtonDown" />
-                    <!-- 内容区：今日列表 / 空态在后续 todo 中填充（本 todo 仅视觉层）。 -->
+                    <!-- 内容区：今日条目列表（滚动）/ 空态提示 -->
                     <Border x:Name="ContentZone"
                             MinHeight="170"
-                            Margin="0,14,0,0" />
-                    <TextBox x:Name="InputBox" Margin="0,14,0,0" />
+                            Margin="0,14,0,0">
+                        <Grid>
+                            <ScrollViewer x:Name="ListScroll"
+                                          MaxHeight="220"
+                                          VerticalScrollBarVisibility="Auto"
+                                          HorizontalScrollBarVisibility="Disabled">
+                                <ItemsControl x:Name="TodayList"
+                                              ItemTemplate="{StaticResource EntryItemTemplate}" />
+                            </ScrollViewer>
+                            <TextBlock x:Name="EmptyHint"
+                                       Text="今天还没有记录 ✏️ 写点什么吧"
+                                       Foreground="{StaticResource AccentBrush}"
+                                       HorizontalAlignment="Center"
+                                       VerticalAlignment="Center"
+                                       Visibility="Collapsed" />
+                        </Grid>
+                    </Border>
+                    <!-- 统计行：今日/本周/本月条数（AutomationId=StatsRow）；
+                         本周/本月可点击 → 打开对应汇总 Tab（todo 7 接线，占位防崩）。 -->
+                    <TextBlock x:Name="StatsText"
+                               AutomationProperties.AutomationId="StatsRow"
+                               Foreground="{StaticResource TextSecondaryBrush}"
+                               FontSize="{StaticResource FontSizeSmall}"
+                               Margin="0,10,0,0">
+                        <Run x:Name="StatsTodayRun" Text="今日 0 条" />
+                        <Run Text=" · " />
+                        <Hyperlink x:Name="StatsWeekLink"
+                                   Foreground="{StaticResource AccentBrush}"
+                                   TextDecorations="None"
+                                   Cursor="Hand"
+                                   Click="OnStatsWeekClick">
+                            <Run x:Name="StatsWeekRun" Text="本周 0 条" />
+                        </Hyperlink>
+                        <Run Text=" · " />
+                        <Hyperlink x:Name="StatsMonthLink"
+                                   Foreground="{StaticResource AccentBrush}"
+                                   TextDecorations="None"
+                                   Cursor="Hand"
+                                   Click="OnStatsMonthClick">
+                            <Run x:Name="StatsMonthRun" Text="本月 0 条" />
+                        </Hyperlink>
+                    </TextBlock>
+                    <!-- 输入行：回车即存 -->
+                    <TextBox x:Name="InputBox"
+                             AutomationProperties.AutomationId="InputBox"
+                             Margin="0,10,0,0"
+                             KeyDown="OnInputKeyDown" />
+                    <!-- 按钮行：本周汇总 / 本月汇总（todo 7 接线，占位防崩） -->
+                    <StackPanel Orientation="Horizontal"
+                                HorizontalAlignment="Right"
+                                Margin="0,10,0,0">
+                        <Button Content="本周汇总"
+                                Padding="12,5"
+                                Margin="0,0,8,0"
+                                AutomationProperties.AutomationId="BtnWeekSummary"
+                                Click="OnWeekSummaryClick" />
+                        <Button Content="本月汇总"
+                                Padding="12,5"
+                                AutomationProperties.AutomationId="BtnMonthSummary"
+                                Click="OnMonthSummaryClick" />
+                    </StackPanel>
                 </StackPanel>
             </ScrollViewer>
         </Border>

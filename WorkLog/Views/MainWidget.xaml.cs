@@ -1,6 +1,8 @@
 using System.ComponentModel;
 using System.Windows;
 using System.Windows.Automation;
+using System.Windows.Controls;
+using System.Windows.Documents;
 using System.Windows.Input;
 using System.Windows.Interop;
 using System.Windows.Media;
@@ -8,12 +10,18 @@ using System.Windows.Media.Animation;
 using System.Windows.Threading;
 using Microsoft.Win32;
 using WorkLog.Services;
+// WPF + WinForms 双启用：隐式 using 带入 System.Windows.Forms，以下类型与 WPF 同名，
+// 按项目约定用 using 别名消歧（禁整体 using System.Windows.Forms;）。
+using Button = System.Windows.Controls.Button;
+using KeyEventArgs = System.Windows.Input.KeyEventArgs;
+using MouseEventArgs = System.Windows.Input.MouseEventArgs;
 
 namespace WorkLog.Views;
 
 /// <summary>
 /// 便签卡片窗口：透明无边框圆角半透明卡片 + 200ms 淡入淡出 + 桌面吸附
-/// （HWND_BOTTOM 钉底、WS_EX_TOOLWINDOW、焦点守卫定时器、拖动记忆、显示器变更钳制）。
+/// （HWND_BOTTOM 钉底、WS_EX_TOOLWINDOW、焦点守卫定时器、拖动记忆、显示器变更钳制）
+/// + 今日记录视图（回车即存、今日列表、空态提示、内联删除确认、统计行与汇总按钮）。
 /// </summary>
 public partial class MainWidget : Window
 {
@@ -21,8 +29,12 @@ public partial class MainWidget : Window
     private readonly SettingsData _settings;
     private readonly DispatcherTimer _repinTimer;
     private readonly DispatcherTimer _desktopHealthTimer;
+    private readonly EntryStore _store = new();
     private DateTime _lastInteractionAt;
     private bool _allowDirectClose;
+
+    /// <summary>SummaryWindow 单例（todo 7 接线：窗口实例复用，类型经反射防崩占位）。</summary>
+    private static Window? _summaryWindow;
 
     public MainWidget()
     {
@@ -134,6 +146,211 @@ public partial class MainWidget : Window
         BeginAnimation(OpacityProperty, anim);
     }
 
+    /// <summary>聚焦输入框（todo 9 热键/单实例唤起的收尾动作）：键盘焦点落到 InputBox。</summary>
+    public void FocusInput()
+    {
+        InputBox.Focus();
+        Keyboard.Focus(InputBox);
+    }
+
+    // ---------------- 今日记录视图（todo 6） ----------------
+
+    /// <summary>回车即存：trim 后非空才写入 → 清空输入框 → 120ms 缩放反馈 → 刷新列表与统计 → 保持焦点。</summary>
+    private void OnInputKeyDown(object sender, KeyEventArgs e)
+    {
+        if (e.Key != Key.Enter)
+        {
+            return;
+        }
+        e.Handled = true;
+        var text = InputBox.Text.Trim();
+        if (text.Length == 0)
+        {
+            return;   // 空内容（含纯空白）回车不保存、无任何操作
+        }
+        _store.AddEntry(text);
+        InputBox.Clear();
+        AnimateSaveFeedback();
+        RefreshAll();
+        FocusInput();   // 保持焦点以支持连续记录
+    }
+
+    /// <summary>120ms 缩放反馈：卡片 ScaleTransform 1 → 0.97 → 1（保存成功的轻量动效）。</summary>
+    private void AnimateSaveFeedback()
+    {
+        var scale = new ScaleTransform(1, 1, CardBorder.ActualWidth / 2, CardBorder.ActualHeight / 2);
+        CardBorder.RenderTransform = scale;
+        var anim = new DoubleAnimationUsingKeyFrames
+        {
+            Duration = TimeSpan.FromMilliseconds(120),
+        };
+        anim.KeyFrames.Add(new EasingDoubleKeyFrame(0.97, KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(60))));
+        anim.KeyFrames.Add(new EasingDoubleKeyFrame(1.0, KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(120))));
+        scale.BeginAnimation(ScaleTransform.ScaleXProperty, anim);
+        scale.BeginAnimation(ScaleTransform.ScaleYProperty, anim);
+    }
+
+    /// <summary>刷新今日列表/空态/标题/统计——全部经 EntryStore 查询，不做内存缓存以保一致。</summary>
+    private void RefreshAll()
+    {
+        var today = _store.GetToday();
+        TodayList.ItemsSource = today;
+
+        bool empty = today.Count == 0;
+        EmptyHint.Visibility = empty ? Visibility.Visible : Visibility.Collapsed;
+        ListScroll.Visibility = empty ? Visibility.Collapsed : Visibility.Visible;
+
+        var now = DateTime.Now;
+        var week = WeekRange.Get(now);
+        var month = MonthRange.Get(now);
+        TitleText.Text = $"📋 工作日志 · {now:M月d日} 周{WeekdayCn(now)} · {today.Count} 条";
+        StatsTodayRun.Text = $"今日 {today.Count} 条";
+        StatsWeekRun.Text = $"本周 {_store.CountRange(week.Start, week.End)} 条";
+        StatsMonthRun.Text = $"本月 {_store.CountRange(month.Start, month.End)} 条";
+    }
+
+    private static string WeekdayCn(DateTime d) => "日一二三四五六日"[(int)d.DayOfWeek].ToString();
+
+    // ---- 删除（行内联确认：删除？[删除][取消]，不弹原生 MessageBox）----
+
+    /// <summary>行悬停 → 显示 ×（× 常驻可视树，仅透明度由 hover 控制）。</summary>
+    private void OnRowMouseEnter(object sender, MouseEventArgs e)
+    {
+        if (sender is Border row && row.FindName("DeleteButton") is Button del)
+        {
+            del.Opacity = 1;
+        }
+    }
+
+    /// <summary>行离开 → 隐藏 ×。</summary>
+    private void OnRowMouseLeave(object sender, MouseEventArgs e)
+    {
+        if (sender is Border row && row.FindName("DeleteButton") is Button del)
+        {
+            del.Opacity = 0;
+        }
+    }
+
+    /// <summary>点击 × → 该行内联切换为 删除？[删除][取消]。</summary>
+    private void OnDeleteClick(object sender, RoutedEventArgs e)
+    {
+        if (sender is Button btn)
+        {
+            ShowConfirmRow(btn, confirm: true);
+        }
+    }
+
+    /// <summary>[删除] → DeleteEntry 并刷新（列表重建，确认态自然复位）。</summary>
+    private void OnDeleteConfirmClick(object sender, RoutedEventArgs e)
+    {
+        if (sender is not Button { Tag: long id })
+        {
+            return;
+        }
+        _store.DeleteEntry(id);
+        RefreshAll();
+    }
+
+    /// <summary>[取消] → 该行还原为正常态。</summary>
+    private void OnDeleteCancelClick(object sender, RoutedEventArgs e)
+    {
+        if (sender is Button btn)
+        {
+            ShowConfirmRow(btn, confirm: false);
+        }
+    }
+
+    /// <summary>切换某行的"正常 / 删除？[删除][取消]"两态（DataTemplate 内按模板 namescope 查找）。</summary>
+    private static void ShowConfirmRow(Button anchor, bool confirm)
+    {
+        if (FindAncestor<Border>(anchor) is not { } row)
+        {
+            return;
+        }
+        if (row.FindName("NormalContent") is UIElement normal)
+        {
+            normal.Visibility = confirm ? Visibility.Collapsed : Visibility.Visible;
+        }
+        if (row.FindName("DeleteButton") is Button del)
+        {
+            del.Visibility = confirm ? Visibility.Collapsed : Visibility.Visible;
+            if (!confirm)
+            {
+                del.Opacity = 1;   // 取消时鼠标仍在行上，直接恢复可见
+            }
+        }
+        if (row.FindName("ConfirmContent") is UIElement confirmPanel)
+        {
+            confirmPanel.Visibility = confirm ? Visibility.Visible : Visibility.Collapsed;
+        }
+    }
+
+    private static T? FindAncestor<T>(DependencyObject node) where T : DependencyObject
+    {
+        while (node is not null and not T)
+        {
+            node = VisualTreeHelper.GetParent(node);
+        }
+        return node as T;
+    }
+
+    // ---- 统计行 / 按钮行 → SummaryWindow（todo 7 接线：占位防崩 + 单例复用）----
+
+    private void OnStatsWeekClick(object sender, RoutedEventArgs e)
+    {
+        e.Handled = true;
+        OpenSummary("week");
+    }
+
+    private void OnStatsMonthClick(object sender, RoutedEventArgs e)
+    {
+        e.Handled = true;
+        OpenSummary("month");
+    }
+
+    private void OnWeekSummaryClick(object sender, RoutedEventArgs e) => OpenSummary("week");
+
+    private void OnMonthSummaryClick(object sender, RoutedEventArgs e) => OpenSummary("month");
+
+    /// <summary>
+    /// todo 7 接线：打开 SummaryWindow 并选择对应 Tab（窗口实例单例复用）。
+    /// SummaryWindow 尚不存在时仅记录、不崩溃（防崩占位）。
+    /// 契约：todo 7 的 Views.SummaryWindow 需为带无参构造的 Window，且暴露
+    /// public string SelectedTab { get; set; }（"week"/"month"）。
+    /// </summary>
+    private void OpenSummary(string tab)
+    {
+        var type = Type.GetType("WorkLog.Views.SummaryWindow, WorkLog");
+        if (type is null)
+        {
+            System.Diagnostics.Debug.WriteLine($"[worklog] SummaryWindow 未实现（todo 7），忽略 '{tab}' 点击");
+            return;
+        }
+        try
+        {
+            if (_summaryWindow is not { IsVisible: true } win)
+            {
+                _summaryWindow = (Window)Activator.CreateInstance(type)!;
+                _summaryWindow.Owner = this;
+                _summaryWindow.Show();
+            }
+            else
+            {
+                win = _summaryWindow;
+                if (win.WindowState == WindowState.Minimized)
+                {
+                    win.WindowState = WindowState.Normal;
+                }
+                win.Activate();
+            }
+            type.GetProperty("SelectedTab")?.SetValue(_summaryWindow, tab);
+        }
+        catch (Exception ex)
+        {
+            System.Diagnostics.Debug.WriteLine($"[worklog] OpenSummary 失败：{ex.Message}");
+        }
+    }
+
     /// <summary>标题行按下左键 → 拖动窗口，松手后记忆位置。</summary>
     private void OnHeaderMouseLeftButtonDown(object sender, MouseButtonEventArgs e)
     {
@@ -173,18 +390,6 @@ public partial class MainWidget : Window
         }
     }
 
-    /// <summary>
-    /// 2s 桌面层健康检查：桌面层位置在本环境会漂移（Win+D 把它抬到顶部、普通
-    /// 窗口激活又把它压回底部）——一旦便签不再是"紧贴桌面层之上"，就重钉。
-    /// 带与 30s 定时器相同的焦点守卫：绝不在用户输入/拖动中打断。
-    /// </summary>
-    /// <summary>
-    /// 2s 桌面层健康检查：桌面层位置在本环境会漂移（Win+D 把它抬到顶部、普通
-    /// 窗口激活又把它压回底部）——一旦便签不再是"紧贴桌面层之上"，就重钉。
-    /// 守卫只看 IsActive：便签活跃（用户正在点击/输入/拖动）时绝不动它；
-    /// 不活跃时重钉是安全的（用户没有在操作便签）。注意不能用
-    /// IsKeyboardFocusWithin——输入框常驻键盘焦点会让重钉永远被跳过。
-    /// </summary>
     /// <summary>
     /// 2s 桌面层健康检查：桌面层位置在本环境会漂移（Win+D 把它抬到顶部、普通
     /// 窗口激活又把它压回底部）——一旦便签不再是"紧贴桌面层之上"，就重钉。
