@@ -494,10 +494,20 @@ function Invoke-Mouse {
     param([string]$Action)
     $LD = 0x0002   # MOUSEEVENTF_LEFTDOWN
     $LU = 0x0004   # MOUSEEVENTF_LEFTUP
+    $RD = 0x0008   # MOUSEEVENTF_RIGHTDOWN
+    $RU = 0x0010   # MOUSEEVENTF_RIGHTUP
     if ($Action -match '^-Move\s+(.+)$') {
         $xy = $Matches[1] -split ','
         $null = [SmokeNative]::SetCursorPos([int]$xy[0], [int]$xy[1])
         Write-Output "OK mouse move: $($xy[0]),$($xy[1])"
+    } elseif ($Action -match '^-RightClick\s+(.+)$') {
+        $xy = $Matches[1] -split ','
+        $null = [SmokeNative]::SetCursorPos([int]$xy[0], [int]$xy[1])
+        Start-Sleep -Milliseconds 50
+        [SmokeNative]::mouse_event($RD, 0, 0, 0, [UIntPtr]::Zero)
+        Start-Sleep -Milliseconds 50
+        [SmokeNative]::mouse_event($RU, 0, 0, 0, [UIntPtr]::Zero)
+        Write-Output "OK mouse right-click: $($xy[0]),$($xy[1])"
     } elseif ($Action -match '^-Click\s*(.*)$') {
         if ($Matches[1]) {
             $xy = $Matches[1] -split ','
