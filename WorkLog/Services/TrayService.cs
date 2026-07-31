@@ -164,12 +164,14 @@ public sealed class TrayService : IDisposable
 
     private void OnExitClicked(object? sender, EventArgs e)
     {
-        // 先撤下并释放图标，再淡出退出（ShutdownMode=OnExplicitShutdown：仅托盘"退出"结束进程）。
+        // 先撤下并释放图标（含 Icon 句柄），再淡出退出（ShutdownMode=OnExplicitShutdown：仅托盘"退出"结束进程）。
         if (_icon is not null)
         {
+            var icon = _icon.Icon;
             _icon.Visible = false;
             _icon.Dispose();
             _icon = null;
+            icon?.Dispose();
         }
 
         if (Application.Current.MainWindow is MainWidget widget)
