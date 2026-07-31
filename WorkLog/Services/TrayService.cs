@@ -123,9 +123,10 @@ public sealed class TrayService : IDisposable
 
         _data.AutoStart = _autoStartItem.Checked;
         _settings.Save(_data);
-        // TODO(todo 9): 注册表 HKCU\...\CurrentVersion\Run "WorkLog" 值的写/删由
-        // AutoStart 服务接线。此处先持久化勾选态：用户关闭后 settings.json 中
-        // AutoStart=false，不会被下次启动"键缺失->默认写入"逻辑重新打开。
+        // 注册表 HKCU\...\CurrentVersion\Run "WorkLog" 值的写/删与 settings.json 同步
+        // （todo 9 AutoStart 服务）：用户关闭后 settings.AutoStart=false 被持久化，
+        // 下次启动 Ensure(false) 删除/不再写回，绝不被"键缺失->默认写入"逻辑重新打开。
+        AutoStart.Ensure(_autoStartItem.Checked);
     }
 
     private void OnExitClicked(object? sender, EventArgs e)
