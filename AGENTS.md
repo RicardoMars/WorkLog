@@ -35,8 +35,18 @@ Windows 桌面便签小工具（吸附桌面、回车即存、托盘常驻、周
 ## 工具脚本
 
 - `tools\make_icon.ps1`：重新生成 `WorkLog\Assets\app.ico`（System.Drawing 自绘，多尺寸 16/32/48/256）。
-- `tools\smoke.ps1`：GUI 冒烟验证工具（截图 / 像素采样 / SendKeys / UIA），各 GUI todo 的验收依据
-  （在后续 todo 中创建）。
+- `tools\smoke.ps1`：GUI 冒烟验证工具，子命令：
+  - `screenshot -Out <png> [-Region x,y,w,h]`（全虚拟屏或区域截图）
+  - `windowrect -Find <条件>`（UIA 定位窗口 → GetWindowRect，输出 `x,y,w,h` 物理像素）
+  - `pixels -Image <png> -WindowRect x,y,w,h -Points "x,y@断言[; ...]" [-Avg N] [-CardStyle gradient|acrylic] [-BaseImage <baseline>] [-JsonOut <json>]`
+    （断言：`alpha[lo,hi]` 相对局部桌面参考色加权推导、`~hex+-tol` 近似色、`|RGB|<=n` 对参考色逐通道差值；
+    `-BaseImage` 用无窗口时的桌面截图作精确参考，抗花壁纸；参考色默认取采样点同 Y、卡片左缘外 24px 无投影带）
+  - `sendkeys -Text "<载荷>"`（非 ASCII 自动剪贴板粘贴；`{LWIN}d` 走 keybd_event）
+  - `uia -Find <条件> | -Invoke <条件>`（条件：`Name:`/`AutomationId:`/`ClassName:`/`ProcessId:`/`Focused:true`）
+  - `mouse -Move x,y | -Click [x,y] | -Drag x1,y1,x2,y2`
+  - `zorder -Find <条件>`（EnumWindows 断言为最后可见非桌面窗口）
+  - `setresolution -Width w -Height h | -Restore`
+  - 脚本自带 DPI 前置（PER_MONITOR_AWARE_V2，失败回退并校验 100% 缩放），全程物理像素单一坐标空间。
 - 注意：`.ps1` 脚本须保持 ASCII 编码（PowerShell 5.1 按 ANSI 解析无 BOM 文件），注释用英文。
 
 ## Git
