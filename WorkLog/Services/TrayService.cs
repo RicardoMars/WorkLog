@@ -59,9 +59,13 @@ public sealed class TrayService : IDisposable
         _toggleItem.Click += (_, _) => ToggleVisibility();
         menu.Items.Add(_toggleItem);
 
-        // 占位（todo 7 实现 SummaryWindow 后在此接线）：点击不崩溃、无副作用、无通知。
-        menu.Items.Add(new ToolStripMenuItem("本周汇总"));
-        menu.Items.Add(new ToolStripMenuItem("本月汇总"));
+        var weekSummaryItem = new ToolStripMenuItem("本周汇总");
+        weekSummaryItem.Click += (_, _) => OpenSummary("week");
+        menu.Items.Add(weekSummaryItem);
+
+        var monthSummaryItem = new ToolStripMenuItem("本月汇总");
+        monthSummaryItem.Click += (_, _) => OpenSummary("month");
+        menu.Items.Add(monthSummaryItem);
 
         _autoStartItem = new ToolStripMenuItem("开机自启")
         {
@@ -94,6 +98,35 @@ public sealed class TrayService : IDisposable
         {
             widget.Show();
             widget.FadeIn();
+        }
+    }
+
+    /// <summary>
+    /// 打开 SummaryWindow 并选择对应 Tab（与 MainWidget.OpenSummary 同语义）：
+    /// 窗口实例经 MainWidget.SharedSummaryWindow 单例复用（托盘与便签共用同一实例，
+    /// 不各自 new），Owner 设为当前主窗口，SelectedTab 设置即切换并刷新对应 Tab。
+    /// </summary>
+    private void OpenSummary(string tab)
+    {
+        var win = MainWidget.SharedSummaryWindow;
+        if (win is not { IsVisible: true })
+        {
+            win = new SummaryWindow();
+            MainWidget.SharedSummaryWindow = win;
+            win.Owner = Application.Current.MainWindow;
+            win.Show();
+        }
+        else
+        {
+            if (win.WindowState == WindowState.Minimized)
+            {
+                win.WindowState = WindowState.Normal;
+            }
+            win.Activate();
+        }
+        if (win is SummaryWindow summary)
+        {
+            summary.SelectedTab = tab;
         }
     }
 
