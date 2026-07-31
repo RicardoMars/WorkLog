@@ -21,6 +21,7 @@
         <SolidColorBrush x:Key="ButtonHoverBrush" Color="#1FFFFFFF" />
         <SolidColorBrush x:Key="ButtonPressedBrush" Color="#33FFFFFF" />
         <SolidColorBrush x:Key="AcrylicTintBrush" Color="#33000000" />
+        <SolidColorBrush x:Key="ToastBackgroundBrush" Color="#E6212B36" />
 
         <!-- ==================== Card surface ==================== -->
         <!-- 渐变 80%->70% 不透明度（视觉层规格）。注意：DropShadowEffect 会使半透明渐变
