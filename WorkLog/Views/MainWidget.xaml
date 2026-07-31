@@ -28,9 +28,14 @@
                           VerticalScrollBarVisibility="Auto"
                           HorizontalScrollBarVisibility="Disabled">
                 <StackPanel Margin="18,16,18,16">
+                    <!-- 标题行 = 拖动区：整行宽度都可按下拖动（Transparent 背景扩大命中区） -->
                     <TextBlock Text="📋 工作日志"
                                FontSize="{StaticResource FontSizeTitle}"
-                               FontWeight="SemiBold" />
+                               FontWeight="SemiBold"
+                               HorizontalAlignment="Stretch"
+                               Background="Transparent"
+                               Cursor="SizeAll"
+                               MouseLeftButtonDown="OnHeaderMouseLeftButtonDown" />
                     <!-- 内容区：今日列表 / 空态在后续 todo 中填充（本 todo 仅视觉层）。 -->
                     <Border x:Name="ContentZone"
                             MinHeight="170"

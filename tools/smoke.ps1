@@ -109,6 +109,43 @@ public static class SmokeNative
         public int dmPanningHeight;
     }
 }
+
+// DEVMODE P/Invoke must live entirely inside C#: PowerShell 5.1's [ref]
+// marshaling of this struct (contains ByValTStr strings) fails at the
+// native boundary (EnumDisplaySettings returns 0 / ChangeDisplaySettings
+// returns BADMODE), so the PS-level SmokeNative+DEVMODE calls never worked.
+public static class SmokeRes
+{
+    [DllImport("user32.dll", CharSet = CharSet.Ansi)]
+    private static extern int EnumDisplaySettings(string dev, int mode, ref SmokeNative.DEVMODE dm);
+    [DllImport("user32.dll", CharSet = CharSet.Ansi)]
+    private static extern int ChangeDisplaySettings(ref SmokeNative.DEVMODE dm, int flags);
+
+    public static SmokeNative.DEVMODE GetCurrent()
+    {
+        var dm = new SmokeNative.DEVMODE();
+        dm.dmSize = (short)System.Runtime.InteropServices.Marshal.SizeOf(typeof(SmokeNative.DEVMODE));
+        EnumDisplaySettings(null, -1, ref dm);
+        return dm;
+    }
+
+    public static int SetMode(int width, int height)
+    {
+        var dm = new SmokeNative.DEVMODE();
+        dm.dmSize = (short)System.Runtime.InteropServices.Marshal.SizeOf(typeof(SmokeNative.DEVMODE));
+        dm.dmDeviceName = "";
+        dm.dmFormName = "";
+        dm.dmPelsWidth = width;
+        dm.dmPelsHeight = height;
+        dm.dmFields = 0x00080000 | 0x00100000;   // DM_PELSWIDTH | DM_PELSHEIGHT
+        return ChangeDisplaySettings(ref dm, 0);
+    }
+
+    public static int Restore(SmokeNative.DEVMODE dm)
+    {
+        return ChangeDisplaySettings(ref dm, 0);
+    }
+}
 '@
 
 # ---------------- DPI preamble ----------------
@@ -501,7 +538,13 @@ function Get-WindowClassName {
 function Test-DesktopWindow {
     param([IntPtr]$h)
     $cls = Get-WindowClassName $h
-    return ($cls -in @('Progman', 'WorkerW', 'Dwm'))
+    # Desktop layer + invisible system artifacts that are not real windows for
+    # z-order purposes: Progman/WorkerW (desktop), Dwm, DWM listener windows,
+    # the pseudo-console host, Edge input strips (4px invisible hit-test bands),
+    # the "Windows Input Experience" overlay and ToDesk's remote-desktop frame.
+    return ($cls -in @('Progman', 'WorkerW', 'Dwm', 'DummyDWMListenerWindow',
+        'PseudoConsoleWindow', 'EdgeUiInputTopWndClass', 'EdgeUiInputWndClass',
+        'Windows.UI.Core.CoreWindow', 'H-SMILE-FRAME'))
 }
 
 function Invoke-Uia {
@@ -543,7 +586,21 @@ function Invoke-ZOrder {
         return $true
     }
     $null = [SmokeNative]::EnumWindows([SmokeNative+EnumWindowsProc]$cb, [IntPtr]::Zero)
-    $visible = @($script:zorderList | Where-Object { [SmokeNative]::IsWindowVisible($_) })
+    # Only count windows that are actually on the virtual screen: minimized windows
+    # and remote-desktop artifact frames (e.g. ToDesk's H-SMILE-FRAME) sit at
+    # (-32000,-32000) yet report IsWindowVisible=true, which would otherwise make
+    # them look like the bottom-most "visible" window.
+    $vx = [SmokeNative]::GetSystemMetrics(76)   # SM_XVIRTUALSCREEN
+    $vy = [SmokeNative]::GetSystemMetrics(77)   # SM_YVIRTUALSCREEN
+    $vw = [SmokeNative]::GetSystemMetrics(78)   # SM_CXVIRTUALSCREEN
+    $vh = [SmokeNative]::GetSystemMetrics(79)   # SM_CYVIRTUALSCREEN
+    $visible = @($script:zorderList | Where-Object {
+        if (-not [SmokeNative]::IsWindowVisible($_)) { return $false }
+        $r = New-Object SmokeNative+RECT
+        if (-not [SmokeNative]::GetWindowRect($_, [ref]$r)) { return $false }
+        return -not ($r.Right -le $vx -or $r.Left -ge ($vx + $vw) -or
+                     $r.Bottom -le $vy -or $r.Top -ge ($vy + $vh))
+    })
     $nonDesktop = @($visible | Where-Object { -not (Test-DesktopWindow $_) })
     if ($nonDesktop.Count -eq 0) { Write-Output "FAIL zorder: no visible non-desktop windows"; exit 1 }
     $last = $nonDesktop[$nonDesktop.Count - 1]
@@ -561,8 +618,9 @@ function Invoke-SetResolution {
     param([string[]]$Params)
     if ($Params -contains '-Restore') {
         if ($null -eq $script:savedDisplayMode) { Write-Output 'FAIL setresolution: nothing to restore'; exit 1 }
-        $null = [SmokeNative]::ChangeDisplaySettings([ref]$script:savedDisplayMode, 0)
-        Write-Output 'OK setresolution: restored'
+        $r = [SmokeRes]::Restore($script:savedDisplayMode)
+        if ($r -eq 0) { Write-Output 'OK setresolution: restored' }
+        else { Write-Output "FAIL setresolution: ChangeDisplaySettings=$r"; exit 1 }
         return
     }
     $w = 0; $h = 0
@@ -571,18 +629,10 @@ function Invoke-SetResolution {
         elseif ($Params[$i] -eq '-Height') { $h = [int]$Params[$i + 1]; $i++ }
     }
     if ($w -le 0 -or $h -le 0) { throw 'setresolution needs -Width <w> -Height <h> (or -Restore)' }
-    $dm = New-Object SmokeNative+DEVMODE
-    $dm.dmSize = [short][System.Runtime.InteropServices.Marshal]::SizeOf([SmokeNative+DEVMODE])
-    $dm.dmDeviceName = ''
-    $dm.dmFormName = ''
-    $null = [SmokeNative]::EnumDisplaySettings($null, -1, [ref]$dm)   # current settings
-    if ($null -eq $script:savedDisplayMode) { $script:savedDisplayMode = $dm }
-    $dm.dmPelsWidth = $w
-    $dm.dmPelsHeight = $h
-    $dm.dmFields = 0x00080000 -bor 0x00100000   # DM_PELSWIDTH | DM_PELSELEGHT
-    $res = [SmokeNative]::ChangeDisplaySettings([ref]$dm, 0)
-    if ($res -eq 0) { Write-Output "OK setresolution: ${w}x${h}" }
-    else { Write-Output "FAIL setresolution: ChangeDisplaySettings=$res"; exit 1 }
+    if ($null -eq $script:savedDisplayMode) { $script:savedDisplayMode = [SmokeRes]::GetCurrent() }
+    $r = [SmokeRes]::SetMode($w, $h)
+    if ($r -eq 0) { Write-Output "OK setresolution: ${w}x${h}" }
+    else { Write-Output "FAIL setresolution: ChangeDisplaySettings=$r"; exit 1 }
 }
 
 # ---------------- Dispatch ----------------
