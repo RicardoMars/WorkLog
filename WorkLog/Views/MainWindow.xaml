@@ -1,0 +1,11 @@
+<Window x:Class="WorkLog.Views.MainWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="WorkLog"
+        Width="340"
+        Height="200"
+        WindowStartupLocation="CenterScreen">
+    <Grid>
+        <!-- 便签卡片视觉层在 todo 4 中实现。 -->
+    </Grid>
+</Window>

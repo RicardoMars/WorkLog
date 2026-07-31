@@ -1,0 +1,8 @@
+<Application x:Class="WorkLog.App"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             StartupUri="Views/MainWindow.xaml">
+    <Application.Resources>
+        <!-- 全局样式常量与控件模板的约定位置（后续 todo 4 使用）。 -->
+    </Application.Resources>
+</Application>
