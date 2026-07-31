@@ -1,0 +1,179 @@
+<Window x:Class="WorkLog.Views.SummaryWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:local="clr-namespace:WorkLog.Views"
+        Title="工作日志汇总"
+        Width="460"
+        SizeToContent="Height"
+        MaxHeight="560"
+        WindowStyle="None"
+        AllowsTransparency="True"
+        Background="Transparent"
+        Topmost="False"
+        ShowInTaskbar="False"
+        ResizeMode="NoResize"
+        WindowStartupLocation="CenterOwner"
+        AutomationProperties.AutomationId="SummaryWindow"
+        Loaded="OnLoaded"
+        SourceInitialized="OnSourceInitialized"
+        PreviewKeyDown="OnPreviewKeyDown">
+    <Window.Resources>
+        <!-- 自绘 TabControl：无原生边框，仅 TabPanel + 内容宿主 -->
+        <Style x:Key="SummaryTabControlStyle" TargetType="TabControl">
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="BorderThickness" Value="0" />
+            <Setter Property="Padding" Value="0" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="TabControl">
+                        <Grid>
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="*" />
+                            </Grid.RowDefinitions>
+                            <TabPanel x:Name="HeaderPanel"
+                                      IsItemsHost="True"
+                                      Grid.Row="0" />
+                            <ContentPresenter x:Name="PART_SelectedContentHost"
+                                              ContentSource="SelectedContent"
+                                              Grid.Row="1" />
+                        </Grid>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+        <!-- 自绘 TabItem：圆角胶囊头，选中态强调色 + 悬浮底色（复用 App 按钮 hover 常量） -->
+        <Style x:Key="SummaryTabItemStyle" TargetType="TabItem">
+            <Setter Property="Foreground" Value="{StaticResource TextSecondaryBrush}" />
+            <Setter Property="FontSize" Value="{StaticResource FontSizeBody}" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="TabItem">
+                        <Border x:Name="Bd"
+                                Background="Transparent"
+                                CornerRadius="8"
+                                Padding="14,5"
+                                Margin="0,0,6,0">
+                            <ContentPresenter ContentSource="Header"
+                                              HorizontalAlignment="Center"
+                                              VerticalAlignment="Center" />
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Bd" Property="Background" Value="{StaticResource ButtonHoverBrush}" />
+                            </Trigger>
+                            <Trigger Property="IsSelected" Value="True">
+                                <Setter TargetName="Bd" Property="Background" Value="{StaticResource ButtonHoverBrush}" />
+                                <Setter Property="Foreground" Value="{StaticResource AccentBrush}" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+    </Window.Resources>
+    <!-- 汇总卡片：复用 MainWidget 样式常量（圆角 14、半透明渐变、投影、透明环 Margin=32） -->
+    <Grid>
+        <Border x:Name="CardBorder"
+                Margin="32"
+                CornerRadius="14"
+                Background="{StaticResource CardGradientBrush}"
+                BorderBrush="{StaticResource CardBorderBrush}"
+                BorderThickness="1"
+                Effect="{StaticResource CardShadowEffect}">
+            <Grid>
+                <StackPanel Margin="18,16,18,16">
+                    <!-- 标题行 + 自绘关闭按钮 -->
+                    <Grid>
+                        <TextBlock x:Name="TitleText"
+                                   FontSize="{StaticResource FontSizeTitle}"
+                                   FontWeight="SemiBold"
+                                   VerticalAlignment="Center" />
+                        <Button x:Name="CloseButton"
+                                Content="✕"
+                                FontSize="14"
+                                Padding="8,0"
+                                HorizontalAlignment="Right"
+                                VerticalAlignment="Center"
+                                AutomationProperties.AutomationId="BtnCloseSummary"
+                                Click="OnCloseClick" />
+                    </Grid>
+                    <!-- 本周 / 本月 Tab：每 Tab 顶部统计行（共 N 条）+ 按日分组列表 -->
+                    <local:InvokableTabControl x:Name="MainTabs"
+                                Margin="0,10,0,0"
+                                Style="{StaticResource SummaryTabControlStyle}"
+                                SelectionChanged="OnTabSelectionChanged">
+                        <TabItem Header="本周"
+                                 AutomationProperties.AutomationId="TabWeek"
+                                 Style="{StaticResource SummaryTabItemStyle}">
+                            <Grid Margin="0,8,0,0">
+                                <Grid.RowDefinitions>
+                                    <RowDefinition Height="Auto" />
+                                    <RowDefinition Height="*" />
+                                </Grid.RowDefinitions>
+                                <TextBlock x:Name="WeekStatsText"
+                                           Grid.Row="0"
+                                           AutomationProperties.AutomationId="WeekStats"
+                                           Foreground="{StaticResource TextSecondaryBrush}"
+                                           FontSize="{StaticResource FontSizeSmall}" />
+                                <ScrollViewer Grid.Row="1"
+                                              MaxHeight="320"
+                                              Margin="0,2,0,0"
+                                              VerticalScrollBarVisibility="Auto"
+                                              HorizontalScrollBarVisibility="Disabled">
+                                    <StackPanel x:Name="WeekGroupList" />
+                                </ScrollViewer>
+                            </Grid>
+                        </TabItem>
+                        <TabItem Header="本月"
+                                 AutomationProperties.AutomationId="TabMonth"
+                                 Style="{StaticResource SummaryTabItemStyle}">
+                            <Grid Margin="0,8,0,0">
+                                <Grid.RowDefinitions>
+                                    <RowDefinition Height="Auto" />
+                                    <RowDefinition Height="*" />
+                                </Grid.RowDefinitions>
+                                <TextBlock x:Name="MonthStatsText"
+                                           Grid.Row="0"
+                                           AutomationProperties.AutomationId="MonthStats"
+                                           Foreground="{StaticResource TextSecondaryBrush}"
+                                           FontSize="{StaticResource FontSizeSmall}" />
+                                <ScrollViewer Grid.Row="1"
+                                              MaxHeight="320"
+                                              Margin="0,2,0,0"
+                                              VerticalScrollBarVisibility="Auto"
+                                              HorizontalScrollBarVisibility="Disabled">
+                                    <StackPanel x:Name="MonthGroupList" />
+                                </ScrollViewer>
+                            </Grid>
+                        </TabItem>
+                    </local:InvokableTabControl>
+                    <!-- 导出 Markdown：SaveFileDialog（Filter Markdown 文件|*.md） -->
+                    <Button x:Name="ExportButton"
+                            Content="导出 Markdown"
+                            Padding="14,6"
+                            Margin="0,12,0,0"
+                            HorizontalAlignment="Right"
+                            AutomationProperties.AutomationId="BtnExport"
+                            Click="OnExportClick" />
+                </StackPanel>
+                <!-- 自绘提示 Toast（成功/失败），叠于卡片底部，非原生对话框 -->
+                <Border x:Name="ExportToast"
+                        Background="#E6212B36"
+                        CornerRadius="8"
+                        Padding="12,8"
+                        Margin="18,0,18,14"
+                        HorizontalAlignment="Stretch"
+                        VerticalAlignment="Bottom"
+                        Visibility="Collapsed"
+                        IsHitTestVisible="False">
+                    <TextBlock x:Name="ExportToastText"
+                               AutomationProperties.AutomationId="ExportToast"
+                               FontSize="{StaticResource FontSizeSmall}"
+                               TextWrapping="Wrap"
+                               Foreground="{StaticResource TextPrimaryBrush}" />
+                </Border>
+            </Grid>
+        </Border>
+    </Grid>
+</Window>
