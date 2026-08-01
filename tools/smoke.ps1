@@ -3,6 +3,7 @@
 # Subcommands:
 #   screenshot -Out <png> [-Region x,y,w,h]
 #   windowrect -Find <cond>            -> prints "x,y,w,h" (physical pixels)
+#   uirect -Find <cond>                -> element BoundingRectangle "x,y,w,h" (any UIA element)
 #   pixels -Image <png> -WindowRect x,y,w,h -Points "x,y@assert[; ...]" [-Avg N] [-CardStyle gradient|acrylic] [-BaseImage <baseline.png>] [-JsonOut <json>]
 #     -BaseImage: desktop screenshot taken WITHOUT the window; used as the exact
 #     local desktop reference at each sample pixel (robust to noisy wallpapers).
@@ -452,6 +453,14 @@ function Invoke-Pixels {
     if (-not $allPass) { exit 1 }
 }
 
+function Get-UiRectString {
+    param([string]$Condition)
+    $el = Find-UiaElement $Condition
+    if ($null -eq $el) { throw "No element found for condition: $Condition" }
+    $br = $el.Current.BoundingRectangle
+    return "$([int]$br.X),$([int]$br.Y),$([int]$br.Width),$([int]$br.Height)"
+}
+
 function Invoke-SendKeys {
     param([string]$Text)
     if (-not $Text) { throw 'sendkeys needs -Text "<payload>"' }
@@ -467,6 +476,26 @@ function Invoke-SendKeys {
         Start-Sleep -Milliseconds 50
         [SmokeNative]::keybd_event([byte]$mod, 0, 0x0002, [UIntPtr]::Zero)  # KEYUP
         Write-Output "OK sendkeys (win-key): $Text"
+        return
+    }
+    # Modifier combos via keybd_event (raw, works in EVERY foreground state -
+    # WScript SendKeys ^%l fails to activate the app when the tray overflow
+    # panel holds focus). Syntax: {CTRLALT}x / {CTRL}x / {ALT}x / {CTRLSHIFT}x ...
+    if ($Text -match '^\{(CTRLALT|CTRLSHIFT|ALTSHIFT|CTRL|ALT|SHIFT|CTRLALTSHIFT)\}(.)$') {
+        # capture BEFORE any inner -match (inner -match calls overwrite $Matches!)
+        $modStr = $Matches[1]
+        $keyChar = $Matches[2].ToUpperInvariant()
+        $mods = @()
+        if ($modStr -match 'CTRL') { $mods += 0x11 }
+        if ($modStr -match 'ALT') { $mods += 0x12 }
+        if ($modStr -match 'SHIFT') { $mods += 0x10 }
+        $vk = [int][char]$keyChar
+        foreach ($m in $mods) { [SmokeNative]::keybd_event([byte]$m, 0, 0, [UIntPtr]::Zero); Start-Sleep -Milliseconds 50 }
+        [SmokeNative]::keybd_event([byte]$vk, 0, 0, [UIntPtr]::Zero)
+        Start-Sleep -Milliseconds 50
+        [SmokeNative]::keybd_event([byte]$vk, 0, 0x0002, [UIntPtr]::Zero)
+        foreach ($m in $mods) { [SmokeNative]::keybd_event([byte]$m, 0, 0x0002, [UIntPtr]::Zero); Start-Sleep -Milliseconds 50 }
+        Write-Output "OK sendkeys (raw mod combo): $Text"
         return
     }
     $hasNonAscii = $false
@@ -518,6 +547,19 @@ function Invoke-Mouse {
         Start-Sleep -Milliseconds 50
         [SmokeNative]::mouse_event($LU, 0, 0, 0, [UIntPtr]::Zero)
         Write-Output "OK mouse click"
+    } elseif ($Action -match '^-Wheel\s+([^,]+),([^,]+),(-?\d+)$') {
+        # -Wheel x,y,delta : scroll wheel at screen position (delta in notches, +up/-down)
+        $wx = [int]$Matches[1]; $wy = [int]$Matches[2]; $delta = [int]$Matches[3]
+        if ($delta -eq 0) { $delta = -1 }
+        $null = [SmokeNative]::SetCursorPos($wx, $wy)
+        Start-Sleep -Milliseconds 50
+        # MOUSEEVENTF_WHEEL: dwData = signed 32-bit delta; PS can't cast negative
+        # int to uint, so reinterpret the int32 bits as uint32.
+        $signed = [int]($delta * 120)
+        $wheelData = [System.BitConverter]::ToUInt32([System.BitConverter]::GetBytes($signed), 0)
+        [SmokeNative]::mouse_event(0x0800, 0, 0, $wheelData, [UIntPtr]::Zero)
+        Start-Sleep -Milliseconds 50
+        Write-Output "OK mouse wheel: $wx,$wy delta=$delta"
     } elseif ($Action -match '^-Drag\s+([^,]+),([^,]+),([^,]+),([^,]+)$') {
         $x1 = [int]$Matches[1]; $y1 = [int]$Matches[2]; $x2 = [int]$Matches[3]; $y2 = [int]$Matches[4]
         $null = [SmokeNative]::SetCursorPos($x1, $y1)
@@ -661,6 +703,10 @@ switch ($cmd) {
     'windowrect' {
         $m = Get-NamedArgs $rest
         Write-Output (Get-WindowRectString $m['find'])
+    }
+    'uirect' {
+        $m = Get-NamedArgs $rest
+        Write-Output (Get-UiRectString $m['find'])
     }
     'pixels' {
         $m = Get-NamedArgs $rest

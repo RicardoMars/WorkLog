@@ -77,11 +77,18 @@
         <Border x:Name="CardBorder"
                 Margin="32"
                 CornerRadius="14"
-                Background="{StaticResource CardGradientBrush}"
                 BorderBrush="{StaticResource CardBorderBrush}"
                 BorderThickness="1"
                 Effect="{StaticResource CardShadowEffect}">
             <Grid>
+                <!-- todo 17 多层背景：底层背景图/渐变 + 中层遮罩（代码经 CardBackground.Apply
+                     设置）；内容层在最上，文字/控件不透明、不随卡片透明度变化。 -->
+                <Border x:Name="CardImageLayer"
+                        CornerRadius="13"
+                        IsHitTestVisible="False" />
+                <Border x:Name="CardShadeLayer"
+                        CornerRadius="13"
+                        IsHitTestVisible="False" />
                 <StackPanel Margin="18,16,18,16">
                     <!-- 标题行 + 自绘关闭按钮 -->
                     <Grid>

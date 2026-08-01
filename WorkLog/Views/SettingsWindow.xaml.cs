@@ -1,16 +1,20 @@
 using System.IO;
 using System.Windows;
 using System.Windows.Automation;
+using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
+using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 using WorkLog.Services;
 // WPF + WinForms 双启用：以下类型与 WinForms 同名，按项目约定用 using 别名消歧。
 using Application = System.Windows.Application;
 using KeyEventArgs = System.Windows.Input.KeyEventArgs;
 using Brush = System.Windows.Media.Brush;
+using Point = System.Windows.Point;
+using MouseEventArgs = System.Windows.Input.MouseEventArgs;
 using OpenFileDialog = Microsoft.Win32.OpenFileDialog;
 
 namespace WorkLog.Views;
@@ -39,12 +43,25 @@ public partial class SettingsWindow : Window
     private readonly SettingsData _original;
     private DispatcherTimer? _toastTimer;
 
+    // ---- 裁剪预览状态（todo 17）----
+    /// <summary>拖拽命中模式：内部平移 / 边缘与角点缩放。</summary>
+    private enum CropDragMode { None, Move, Left, Right, Top, Bottom, TopLeft, TopRight, BottomLeft, BottomRight }
+    private BitmapImage? _previewBitmap;        // 当前预览图片（null = 无图，预览区隐藏）
+    private Rect _cropRect = new(0, 0, 1, 1);   // 当前归一化裁剪矩形（0~1）
+    private CropDragMode _cropDragMode = CropDragMode.None;
+    private Point _cropDragStart;               // 拖拽起点（canvas 坐标）
+    private Rect _cropDragStartRect;            // 拖拽起始归一化矩形
+    private const double CropEdgeHit = 8;       // 边缘命中区（canvas 像素）
+    private const double CropMinSize = 0.05;    // 归一化最小宽/高（防退化矩形）
+
     public SettingsWindow()
     {
         InitializeComponent();
         _data = _settingsService.Load();
         _original = Clone(_data);
         PopulateControls();
+        // todo 17 多层背景：与 MainWidget/SummaryWindow 同一入口（底层图/渐变 + 中层遮罩）。
+        CardBackground.Apply(CardImageLayer, CardShadeLayer, _data);
     }
 
     private static SettingsData Clone(SettingsData s) => new()
@@ -58,6 +75,10 @@ public partial class SettingsWindow : Window
         Theme = s.Theme,
         AutoCollapse = s.AutoCollapse,
         WidgetTitle = s.WidgetTitle,
+        CardOpacity = s.CardOpacity,
+        BackgroundImagePath = s.BackgroundImagePath,
+        BackgroundFit = s.BackgroundFit,
+        BackgroundCrop = s.BackgroundCrop,
     };
 
     private void PopulateControls()
@@ -70,6 +91,20 @@ public partial class SettingsWindow : Window
         ThemeBox.SelectedIndex = string.Equals(_data.Theme, LightTheme, StringComparison.OrdinalIgnoreCase) ? 1 : 0;
         AutoCollapseBox.IsChecked = _data.AutoCollapse;
         TitleBox.Text = _data.WidgetTitle;
+        // todo 17 主题扩展：透明度 / 背景图 / 填充方式 / 裁剪（裁剪在 BgImageBox.Text 赋值
+        // 触发的 TextChanged → LoadCropPreview 中恢复）。
+        OpacitySlider.Value = Math.Clamp(_data.CardOpacity * 100, OpacitySlider.Minimum, OpacitySlider.Maximum);
+        // 显式同步百分比文本：Slider 默认 Value 即 Minimum(50)，若配置值恰为 50 则
+        // ValueChanged 不会触发（OnOpacityChanged 不执行），文本会永远为空。
+        OpacityValue.Text = $"{OpacitySlider.Value:F0}%";
+        BgImageBox.Text = _data.BackgroundImagePath ?? string.Empty;
+        BgFitBox.SelectedIndex = _data.BackgroundFit switch
+        {
+            "fit" => 1,
+            "center" => 2,
+            "tile" => 3,
+            _ => 0,
+        };
     }
 
     private void OnLoaded(object sender, RoutedEventArgs e)
@@ -77,6 +112,8 @@ public partial class SettingsWindow : Window
         // 打开即聚焦路径框并全选：自动化（smoke）可直接键入新路径覆盖旧值。
         DbPathBox.Focus();
         DbPathBox.SelectAll();
+        // 窗口布局完成后重放裁剪选区（构造期 ActualWidth=0，UpdateCropVisual 无法定位）。
+        UpdateCropVisual();
         FadeIn();
     }
 
@@ -97,6 +134,8 @@ public partial class SettingsWindow : Window
         if (acrylic)
         {
             CardBorder.Background = (Brush)FindResource("AcrylicTintBrush");
+            // todo 17：清空多层背景的两层，避免图/渐变盖住丙烯酸模糊。
+            CardBackground.ApplyAcrylic(CardImageLayer, CardShadeLayer);
         }
         AutomationProperties.SetHelpText(this, acrylic ? "acrylic:1" : "acrylic:0");
 
@@ -218,6 +257,243 @@ public partial class SettingsWindow : Window
         return true;
     }
 
+    // ---------------- 主题扩展：透明度 / 背景图 / 填充 / 裁剪（todo 17） ----------------
+
+    /// <summary>透明度滑块变化 → 同步百分比文本（50%~95%）。</summary>
+    private void OnOpacityChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
+    {
+        // InitializeComponent 期间 OpacityValue 可能尚未构造（滑块 Value 被 Minimum 钳制触发事件）。
+        if (OpacityValue is not null)
+        {
+            OpacityValue.Text = $"{e.NewValue:F0}%";
+        }
+    }
+
+    private void OnBrowseBgClick(object sender, RoutedEventArgs e)
+    {
+        var dialog = new OpenFileDialog
+        {
+            Title = "选择背景图片",
+            Filter = "图片文件 (*.jpg;*.jpeg;*.png;*.bmp)|*.jpg;*.jpeg;*.png;*.bmp|所有文件 (*.*)|*.*",
+            CheckFileExists = true,
+        };
+        if (dialog.ShowDialog(this) == true)
+        {
+            BgImageBox.Text = dialog.FileName;
+        }
+    }
+
+    private void OnBgClearClick(object sender, RoutedEventArgs e)
+    {
+        BgImageBox.Text = string.Empty;   // 空 = 无背景图，卡片回退主题渐变
+        BgImageBox.Focus();
+    }
+
+    /// <summary>背景图路径变化 → 重载预览（换图时裁剪重置为全图；同路径恢复已存裁剪）。</summary>
+    private void OnBgImageTextChanged(object sender, TextChangedEventArgs e) => LoadCropPreview();
+
+    private void LoadCropPreview()
+    {
+        var path = BgImageBox.Text?.Trim() ?? string.Empty;
+        var bitmap = string.IsNullOrEmpty(path) ? null : CardBackground.TryLoadImage(path);
+        _previewBitmap = bitmap;
+        bool hasImage = bitmap is not null;
+        CropPreview.Visibility = hasImage ? Visibility.Visible : Visibility.Collapsed;
+        if (!hasImage)
+        {
+            CropValueText.Text = string.IsNullOrEmpty(path) ? "未选择图片" : "图片无效或不存在";
+            return;
+        }
+        CropPreviewImage.Source = bitmap;
+        // 换图（与已存路径不一致）→ 裁剪重置为全图；否则恢复已存裁剪（已校验，不会失败）。
+        bool samePath = string.Equals(path, _data.BackgroundImagePath, StringComparison.OrdinalIgnoreCase);
+        _cropRect = samePath && SettingsData.TryParseCrop(_data.BackgroundCrop,
+            out double cx, out double cy, out double cw, out double ch)
+            ? new Rect(cx, cy, cw, ch)
+            : new Rect(0, 0, 1, 1);
+        UpdateCropVisual();
+    }
+
+    // ---- 裁剪框交互：边缘/角点拖拽缩放、内部拖拽平移（不拉伸变形，预览 Uniform 显示）----
+
+    /// <summary>预览区内图片的显示矩形（canvas 坐标；Uniform 缩放 + 居中留边）。</summary>
+    private Rect GetImageDisplayRect()
+    {
+        if (_previewBitmap is null)
+        {
+            return Rect.Empty;
+        }
+        double pw = _previewBitmap.PixelWidth;
+        double ph = _previewBitmap.PixelHeight;
+        double cw = CropCanvas.ActualWidth;
+        double ch = CropCanvas.ActualHeight;
+        if (pw <= 0 || ph <= 0 || cw <= 0 || ch <= 0)
+        {
+            return Rect.Empty;
+        }
+        double scale = Math.Min(cw / pw, ch / ph);
+        double dw = pw * scale;
+        double dh = ph * scale;
+        return new Rect((cw - dw) / 2, (ch - dh) / 2, dw, dh);
+    }
+
+    /// <summary>鼠标位置命中模式：选中矩形外 = None；边缘/角点 = 缩放；内部 = 平移。</summary>
+    private CropDragMode DetermineCropDragMode(Point pos)
+    {
+        var display = GetImageDisplayRect();
+        if (display.IsEmpty || !display.Contains(pos))
+        {
+            return CropDragMode.None;
+        }
+        var sel = new Rect(
+            display.X + _cropRect.X * display.Width,
+            display.Y + _cropRect.Y * display.Height,
+            _cropRect.Width * display.Width,
+            _cropRect.Height * display.Height);
+        if (!sel.Contains(pos))
+        {
+            return CropDragMode.None;
+        }
+        bool nearL = pos.X - sel.Left <= CropEdgeHit;
+        bool nearR = sel.Right - pos.X <= CropEdgeHit;
+        bool nearT = pos.Y - sel.Top <= CropEdgeHit;
+        bool nearB = sel.Bottom - pos.Y <= CropEdgeHit;
+        if (nearL && nearT) return CropDragMode.TopLeft;
+        if (nearR && nearT) return CropDragMode.TopRight;
+        if (nearL && nearB) return CropDragMode.BottomLeft;
+        if (nearR && nearB) return CropDragMode.BottomRight;
+        if (nearL) return CropDragMode.Left;
+        if (nearR) return CropDragMode.Right;
+        if (nearT) return CropDragMode.Top;
+        if (nearB) return CropDragMode.Bottom;
+        return CropDragMode.Move;
+    }
+
+    private void OnCropMouseDown(object sender, MouseButtonEventArgs e)
+    {
+        if (_previewBitmap is null)
+        {
+            return;
+        }
+        var pos = e.GetPosition(CropCanvas);
+        var mode = DetermineCropDragMode(pos);
+        if (mode == CropDragMode.None)
+        {
+            return;
+        }
+        _cropDragMode = mode;
+        _cropDragStart = pos;
+        _cropDragStartRect = _cropRect;
+        CropCanvas.CaptureMouse();
+        e.Handled = true;
+    }
+
+    private void OnCropMouseMove(object sender, MouseEventArgs e)
+    {
+        if (_cropDragMode == CropDragMode.None || _previewBitmap is null)
+        {
+            return;
+        }
+        var pos = e.GetPosition(CropCanvas);
+        var display = GetImageDisplayRect();
+        if (display.IsEmpty)
+        {
+            return;
+        }
+        // 指针的归一化坐标（钳制 0~1，防止拖出图片区域导致矩形越界）。
+        double nx = Math.Clamp((pos.X - display.X) / display.Width, 0, 1);
+        double ny = Math.Clamp((pos.Y - display.Y) / display.Height, 0, 1);
+        double dx = (pos.X - _cropDragStart.X) / display.Width;
+        double dy = (pos.Y - _cropDragStart.Y) / display.Height;
+        var r = _cropDragStartRect;
+        double min = CropMinSize;
+        double x = r.X, y = r.Y, w = r.Width, h = r.Height;
+        switch (_cropDragMode)
+        {
+            case CropDragMode.Move:
+                x = Math.Clamp(r.X + dx, 0, 1 - r.Width);
+                y = Math.Clamp(r.Y + dy, 0, 1 - r.Height);
+                break;
+            case CropDragMode.Left:
+                x = Math.Clamp(Math.Min(nx, r.Right - min), 0, r.Right - min);
+                w = r.Right - x;
+                break;
+            case CropDragMode.Right:
+                w = Math.Clamp(nx - r.X, min, 1 - r.X);
+                break;
+            case CropDragMode.Top:
+                y = Math.Clamp(Math.Min(ny, r.Bottom - min), 0, r.Bottom - min);
+                h = r.Bottom - y;
+                break;
+            case CropDragMode.Bottom:
+                h = Math.Clamp(ny - r.Y, min, 1 - r.Y);
+                break;
+            case CropDragMode.TopLeft:
+                x = Math.Clamp(Math.Min(nx, r.Right - min), 0, r.Right - min);
+                w = r.Right - x;
+                y = Math.Clamp(Math.Min(ny, r.Bottom - min), 0, r.Bottom - min);
+                h = r.Bottom - y;
+                break;
+            case CropDragMode.TopRight:
+                w = Math.Clamp(nx - r.X, min, 1 - r.X);
+                y = Math.Clamp(Math.Min(ny, r.Bottom - min), 0, r.Bottom - min);
+                h = r.Bottom - y;
+                break;
+            case CropDragMode.BottomLeft:
+                x = Math.Clamp(Math.Min(nx, r.Right - min), 0, r.Right - min);
+                w = r.Right - x;
+                h = Math.Clamp(ny - r.Y, min, 1 - r.Y);
+                break;
+            case CropDragMode.BottomRight:
+                w = Math.Clamp(nx - r.X, min, 1 - r.X);
+                h = Math.Clamp(ny - r.Y, min, 1 - r.Y);
+                break;
+        }
+        _cropRect = new Rect(x, y, w, h);
+        UpdateCropVisual();
+        e.Handled = true;
+    }
+
+    private void OnCropMouseUp(object sender, MouseButtonEventArgs e)
+    {
+        if (_cropDragMode == CropDragMode.None)
+        {
+            return;
+        }
+        _cropDragMode = CropDragMode.None;
+        CropCanvas.ReleaseMouseCapture();
+        // 裁剪值已随拖拽实时写入 _data.BackgroundCrop（UpdateCropVisual）。
+        e.Handled = true;
+    }
+
+    /// <summary>按当前归一化矩形摆放选区框 + 同步文本与 _data.BackgroundCrop（钳制 0~1）。
+    /// 裁剪值（保存语义）在任何布局状态下都先写入——布局未完成时仅跳过选区框摆放
+    /// （OnLoaded 会重放），绝不让"预览刚显示、ActualWidth 仍为 0"的时序吞掉裁剪值。</summary>
+    private void UpdateCropVisual()
+    {
+        if (_previewBitmap is null)
+        {
+            return;
+        }
+        _data.BackgroundCrop = FormatCrop(_cropRect);
+        CropValueText.Text = $"选区：{_data.BackgroundCrop}";
+        var display = GetImageDisplayRect();
+        if (display.IsEmpty)
+        {
+            return;   // 布局未完成（窗口未显示），OnLoaded 会重放
+        }
+        CropSelection.Width = _cropRect.Width * display.Width;
+        CropSelection.Height = _cropRect.Height * display.Height;
+        Canvas.SetLeft(CropSelection, display.X + _cropRect.X * display.Width);
+        Canvas.SetTop(CropSelection, display.Y + _cropRect.Y * display.Height);
+    }
+
+    /// <summary>归一化矩形 → "x,y,w,h"（去尾零，如 0,0,0.5,0.5）。</summary>
+    private static string FormatCrop(Rect r) =>
+        $"{F(r.X)},{F(r.Y)},{F(r.Width)},{F(r.Height)}";
+
+    private static string F(double v) => v.ToString("0.####");
+
     // ---------------- 保存 ----------------
 
     private void OnSaveClick(object sender, RoutedEventArgs e)
@@ -230,6 +506,16 @@ public partial class SettingsWindow : Window
         var oldDbPath = NormalizeDbPath(_original.DbPath);
         bool dbPathChanged = !string.Equals(oldDbPath, newDbPath, StringComparison.OrdinalIgnoreCase);
         bool themeChanged = !string.Equals(_original.Theme, theme, StringComparison.OrdinalIgnoreCase);
+
+        // todo 17 主题扩展：收集透明度 / 背景图 / 填充方式 / 裁剪（裁剪在裁剪框拖拽时已写入
+        // _data.BackgroundCrop，此处无需再取）；任一变化 → 保存后自动重启生效。
+        var opacity = OpacitySlider.Value / 100.0;
+        var bgImage = NormalizeBgPath(BgImageBox.Text);
+        var fit = FitFromIndex(BgFitBox.SelectedIndex);
+        bool cardChanged = Math.Abs(_original.CardOpacity - opacity) > 1e-6
+            || !string.Equals(_original.BackgroundImagePath ?? string.Empty, bgImage ?? string.Empty, StringComparison.OrdinalIgnoreCase)
+            || !string.Equals(_original.BackgroundFit, fit, StringComparison.OrdinalIgnoreCase)
+            || !string.Equals(_original.BackgroundCrop, _data.BackgroundCrop, StringComparison.OrdinalIgnoreCase);
 
         // 数据库路径可写性校验（todo 15 失败路径）：新路径必须先能建目录+建表，
         // 否则提示且不切换（绝不保存一个会让下次启动崩溃的路径）。
@@ -253,6 +539,9 @@ public partial class SettingsWindow : Window
         _data.WindowLocked = LockedBox.IsChecked == true;
         _data.AutoCollapse = AutoCollapseBox.IsChecked == true;
         _data.WidgetTitle = title;
+        _data.CardOpacity = opacity;
+        _data.BackgroundImagePath = bgImage;
+        _data.BackgroundFit = fit;
 
         // 开机自启与托盘菜单双入口一致：立即写/删注册表 Run 值（下次启动 Ensure 幂等）。
         if (_data.AutoStart != _original.AutoStart)
@@ -270,7 +559,7 @@ public partial class SettingsWindow : Window
             return;
         }
 
-        if (dbPathChanged || themeChanged)
+        if (dbPathChanged || themeChanged || cardChanged)
         {
             // 核心设置变化 → 自动重启（先启动新进程、释放 Mutex、再退出，见 App.RestartForSettingsChange）。
             if (Application.Current is App app && app.RestartForSettingsChange())
@@ -292,6 +581,19 @@ public partial class SettingsWindow : Window
 
         ShowToast("已保存（部分设置下次启动生效）");
     }
+
+    /// <summary>规范化背景图路径输入：空白/null = null（无背景图，渐变兜底）。</summary>
+    private static string? NormalizeBgPath(string? text) =>
+        string.IsNullOrWhiteSpace(text) ? null : text.Trim();
+
+    /// <summary>填充方式下拉索引 → 设置值（fill/fit/center/tile）。</summary>
+    private static string FitFromIndex(int index) => index switch
+    {
+        1 => "fit",
+        2 => "center",
+        3 => "tile",
+        _ => "fill",
+    };
 
     /// <summary>规范化数据库路径输入：空白/null = null（默认库）。</summary>
     private static string? NormalizeDbPath(string? text) =>

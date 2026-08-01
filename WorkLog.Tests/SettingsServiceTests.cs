@@ -32,6 +32,10 @@ public class SettingsServiceTests
             Assert.Equal("dark", settings.Theme);  // todo 15: 默认深色
             Assert.True(settings.AutoCollapse);    // todo 15: 默认自动收缩开
             Assert.Equal("📋 工作日志", settings.WidgetTitle); // todo 15: 默认标题
+            Assert.Equal(0.75, settings.CardOpacity);          // todo 17: 默认卡片不透明度 75%
+            Assert.Null(settings.BackgroundImagePath);         // todo 17: 默认无背景图
+            Assert.Equal("fill", settings.BackgroundFit);      // todo 17: 默认填充"拉伸"
+            Assert.Equal("0,0,1,1", settings.BackgroundCrop);  // todo 17: 默认裁剪全图
             Assert.True(File.Exists(path), "Load must rebuild the settings file when missing");
         }
         finally
@@ -112,6 +116,10 @@ public class SettingsServiceTests
                 Theme = "light",                  // todo 15
                 AutoCollapse = false,             // todo 15
                 WidgetTitle = "我的工作日志",      // todo 15
+                CardOpacity = 0.5,                // todo 17
+                BackgroundImagePath = @"C:\tmp\bg.png", // todo 17
+                BackgroundFit = "tile",           // todo 17
+                BackgroundCrop = "0.25,0.25,0.5,0.5",   // todo 17
             });
 
             var loaded = service.Load();
@@ -124,6 +132,10 @@ public class SettingsServiceTests
             Assert.Equal("light", loaded.Theme);
             Assert.False(loaded.AutoCollapse);
             Assert.Equal("我的工作日志", loaded.WidgetTitle);
+            Assert.Equal(0.5, loaded.CardOpacity);
+            Assert.Equal(@"C:\tmp\bg.png", loaded.BackgroundImagePath);
+            Assert.Equal("tile", loaded.BackgroundFit);
+            Assert.Equal("0.25,0.25,0.5,0.5", loaded.BackgroundCrop);
         }
         finally
         {
@@ -195,6 +207,10 @@ public class SettingsServiceTests
             Assert.Equal("dark", settings.Theme);        // missing -> default（todo 15）
             Assert.True(settings.AutoCollapse);          // missing -> default（todo 15）
             Assert.Equal("📋 工作日志", settings.WidgetTitle); // missing -> default（todo 15）
+            Assert.Equal(0.75, settings.CardOpacity);    // missing -> default（todo 17）
+            Assert.Null(settings.BackgroundImagePath);   // missing -> default（todo 17）
+            Assert.Equal("fill", settings.BackgroundFit);// missing -> default（todo 17）
+            Assert.Equal("0,0,1,1", settings.BackgroundCrop); // missing -> default（todo 17）
         }
         finally
         {
@@ -279,5 +295,97 @@ public class SettingsServiceTests
     {
         // 无目录部分的相对文件名：不做建目录（GetDirectoryName 为空），原样返回。
         Assert.Equal("mydb.db", new SettingsData { DbPath = "mydb.db" }.ResolveDbPath());
+    }
+
+    // ---------------- 主题扩展校验（todo 17：透明度 / 背景图 / 填充 / 裁剪） ----------------
+
+    [Fact]
+    public void Load_CardOpacityOutOfRange_ClampedTo50And95()
+    {
+        var dir = NewTempDir();
+        Directory.CreateDirectory(dir);
+        try
+        {
+            var lowPath = Path.Combine(dir, "low.json");
+            var highPath = Path.Combine(dir, "high.json");
+            File.WriteAllText(lowPath, "{ \"cardOpacity\": 0.1 }");
+            File.WriteAllText(highPath, "{ \"cardOpacity\": 2.0 }");
+
+            Assert.Equal(0.5, new SettingsService(lowPath).Load().CardOpacity);   // 钳到下限 50%
+            Assert.Equal(0.95, new SettingsService(highPath).Load().CardOpacity); // 钳到上限 95%
+        }
+        finally
+        {
+            Directory.Delete(dir, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void Load_InvalidFit_FallsBackToFill()
+    {
+        var dir = NewTempDir();
+        Directory.CreateDirectory(dir);
+        try
+        {
+            var path = Path.Combine(dir, "settings.json");
+            File.WriteAllText(path, "{ \"backgroundFit\": \"zoom\" }");
+
+            Assert.Equal("fill", new SettingsService(path).Load().BackgroundFit);
+        }
+        finally
+        {
+            Directory.Delete(dir, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void Load_InvalidOrDegenerateCrop_FallsBackToFullImage()
+    {
+        var dir = NewTempDir();
+        Directory.CreateDirectory(dir);
+        try
+        {
+            // 格式错误（3 段）与退化矩形（w=0）都回退全图。
+            var badFormat = Path.Combine(dir, "bad.json");
+            var degenerate = Path.Combine(dir, "deg.json");
+            File.WriteAllText(badFormat, "{ \"backgroundCrop\": \"1,2,3\" }");
+            File.WriteAllText(degenerate, "{ \"backgroundCrop\": \"0.5,0.5,0,0.5\" }");
+
+            Assert.Equal("0,0,1,1", new SettingsService(badFormat).Load().BackgroundCrop);
+            Assert.Equal("0,0,1,1", new SettingsService(degenerate).Load().BackgroundCrop);
+        }
+        finally
+        {
+            Directory.Delete(dir, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void TryParseCrop_ValidSpec_ParsesAndClampsOutOfRangeComponents()
+    {
+        Assert.True(SettingsData.TryParseCrop("0.25,0.25,0.5,0.5", out double x, out double y, out double w, out double h));
+        Assert.Equal(0.25, x);
+        Assert.Equal(0.25, y);
+        Assert.Equal(0.5, w);
+        Assert.Equal(0.5, h);
+
+        // 越界分量被钳制进 [0,1]（裁剪框输出与手改 settings.json 都保证不越界）。
+        Assert.True(SettingsData.TryParseCrop("1.5,0.5,0.5,0.5", out x, out _, out _, out _));
+        Assert.Equal(1.0, x);
+        Assert.True(SettingsData.TryParseCrop("-1,0.5,0.5,0.5", out x, out _, out _, out _));
+        Assert.Equal(0.0, x);
+    }
+
+    [Fact]
+    public void TryParseCrop_InvalidSpec_ReturnsFalse()
+    {
+        // 空/空白、段数不对、非数字、NaN、退化宽高 → 全部非法。
+        Assert.False(SettingsData.TryParseCrop(null, out _, out _, out _, out _));
+        Assert.False(SettingsData.TryParseCrop("", out _, out _, out _, out _));
+        Assert.False(SettingsData.TryParseCrop("1,2,3", out _, out _, out _, out _));
+        Assert.False(SettingsData.TryParseCrop("a,b,c,d", out _, out _, out _, out _));
+        Assert.False(SettingsData.TryParseCrop("0,0,1,NaN", out _, out _, out _, out _));
+        Assert.False(SettingsData.TryParseCrop("0,0,0,0.5", out _, out _, out _, out _));
+        Assert.False(SettingsData.TryParseCrop("0.5,0.5,0.5,0", out _, out _, out _, out _));
     }
 }

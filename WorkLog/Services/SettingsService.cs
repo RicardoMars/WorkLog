@@ -24,6 +24,48 @@ public sealed class SettingsData
     public bool AutoCollapse { get; set; } = true;
     /// <summary>便签标题文本（todo 15）；默认 "📋 工作日志"。</summary>
     public string WidgetTitle { get; set; } = "📋 工作日志";
+    /// <summary>卡片不透明度（todo 17 界面美化 B）：0.50~0.95（50%~95%），默认 0.75。
+    /// 文字层不随其变化（遮罩层保证可读）；越小越透。</summary>
+    public double CardOpacity { get; set; } = 0.75;
+    /// <summary>卡片背景图片（todo 17）；null/空白 = 无背景图，用主题渐变兜底。</summary>
+    public string? BackgroundImagePath { get; set; }
+    /// <summary>背景图填充方式（todo 17）："fill"|"fit"|"center"|"tile"；非法回退 "fill"。</summary>
+    public string BackgroundFit { get; set; } = "fill";
+    /// <summary>背景图裁剪区（todo 17）：归一化矩形 "x,y,w,h"（各分量 0~1）；解析失败回退 "0,0,1,1"。</summary>
+    public string BackgroundCrop { get; set; } = "0,0,1,1";
+
+    /// <summary>
+    /// 解析归一化裁剪矩形 "x,y,w,h"（各分量 0~1，逗号分隔）：格式合法且宽高 &gt; 0 时
+    /// 返回 true，并把分量钳制进 [0,1]（越界钳制，防止越界——裁剪框输出与手改
+    /// settings.json 都走这里）。w 或 h ≤ 0（全空/退化矩形）视为非法。
+    /// </summary>
+    public static bool TryParseCrop(string? spec, out double x, out double y, out double w, out double h)
+    {
+        x = y = w = h = 0;
+        if (string.IsNullOrWhiteSpace(spec))
+        {
+            return false;
+        }
+        var parts = spec.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        if (parts.Length != 4)
+        {
+            return false;
+        }
+        if (!double.TryParse(parts[0], out x) || !double.TryParse(parts[1], out y)
+            || !double.TryParse(parts[2], out w) || !double.TryParse(parts[3], out h))
+        {
+            return false;
+        }
+        if (double.IsNaN(x) || double.IsNaN(y) || double.IsNaN(w) || double.IsNaN(h))
+        {
+            return false;
+        }
+        x = Math.Clamp(x, 0, 1);
+        y = Math.Clamp(y, 0, 1);
+        w = Math.Clamp(w, 0, 1);
+        h = Math.Clamp(h, 0, 1);
+        return w > 0 && h > 0;
+    }
 
     /// <summary>
     /// 解析实际生效的数据库文件路径（todo 15 设置中心）：DbPath 为 null/空白 →
@@ -116,6 +158,25 @@ public sealed class SettingsService
                     if (string.IsNullOrWhiteSpace(parsed.WidgetTitle))
                     {
                         parsed.WidgetTitle = DefaultWidgetTitle;
+                    }
+                    // todo 17 主题扩展校验：透明度钳制 [0.50,0.95]（NaN 回退默认）；
+                    // 填充方式非法回退 "fill"；裁剪矩形解析失败/退化回退全图。
+                    if (double.IsNaN(parsed.CardOpacity))
+                    {
+                        parsed.CardOpacity = 0.75;
+                    }
+                    else
+                    {
+                        parsed.CardOpacity = Math.Clamp(parsed.CardOpacity, 0.50, 0.95);
+                    }
+                    if (parsed.BackgroundFit != "fill" && parsed.BackgroundFit != "fit"
+                        && parsed.BackgroundFit != "center" && parsed.BackgroundFit != "tile")
+                    {
+                        parsed.BackgroundFit = "fill";
+                    }
+                    if (!SettingsData.TryParseCrop(parsed.BackgroundCrop, out _, out _, out _, out _))
+                    {
+                        parsed.BackgroundCrop = "0,0,1,1";
                     }
                     return parsed;
                 }

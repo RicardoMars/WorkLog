@@ -149,11 +149,18 @@
         <Border x:Name="CardBorder"
                 Margin="32"
                 CornerRadius="14"
-                Background="{StaticResource CardGradientBrush}"
                 BorderBrush="{StaticResource CardBorderBrush}"
                 BorderThickness="1"
                 Effect="{StaticResource CardShadowEffect}">
             <Grid>
+                <!-- todo 17 多层背景：底层背景图/渐变 + 中层遮罩（代码经 CardBackground.Apply
+                     设置）；内容层在最上，文字/控件不透明、不随卡片透明度变化。 -->
+                <Border x:Name="CardImageLayer"
+                        CornerRadius="13"
+                        IsHitTestVisible="False" />
+                <Border x:Name="CardShadeLayer"
+                        CornerRadius="13"
+                        IsHitTestVisible="False" />
                 <ScrollViewer x:Name="CardScroll"
                               MaxHeight="440"
                               VerticalScrollBarVisibility="Auto"
@@ -264,6 +271,130 @@
                             <ComboBoxItem Content="深色" />
                             <ComboBoxItem Content="浅色" />
                         </ComboBox>
+
+                        <!-- ⑤b 卡片透明度（todo 17）：50%~95%，文字保持不透明保证可读；
+                             保存后自动重启生效 -->
+                        <TextBlock Text="卡片透明度"
+                                   Margin="0,12,0,0"
+                                   FontSize="{StaticResource FontSizeSmall}"
+                                   Foreground="{StaticResource TextSecondaryBrush}" />
+                        <Grid Margin="0,6,0,0">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <Slider x:Name="OpacitySlider"
+                                    Grid.Column="0"
+                                    Minimum="50"
+                                    Maximum="95"
+                                    TickFrequency="5"
+                                    IsSnapToTickEnabled="True"
+                                    AutomationProperties.AutomationId="OpacitySlider"
+                                    TabIndex="41"
+                                    VerticalAlignment="Center"
+                                    ValueChanged="OnOpacityChanged" />
+                            <TextBlock x:Name="OpacityValue"
+                                       Grid.Column="1"
+                                       AutomationProperties.AutomationId="OpacityValue"
+                                       MinWidth="44"
+                                       TextAlignment="Right"
+                                       VerticalAlignment="Center"
+                                       Foreground="{StaticResource TextSecondaryBrush}"
+                                       FontSize="{StaticResource FontSizeSmall}"
+                                       Margin="10,0,0,0" />
+                        </Grid>
+
+                        <!-- ⑤c 背景图片（todo 17）：选图作为卡片背景；留空 = 渐变兜底 -->
+                        <TextBlock Text="背景图片"
+                                   Margin="0,12,0,0"
+                                   FontSize="{StaticResource FontSizeSmall}"
+                                   Foreground="{StaticResource TextSecondaryBrush}" />
+                        <Grid Margin="0,6,0,0">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <TextBox x:Name="BgImageBox"
+                                     Grid.Column="0"
+                                     AutomationProperties.AutomationId="BgImageBox"
+                                     TabIndex="42"
+                                     VerticalContentAlignment="Center"
+                                     TextChanged="OnBgImageTextChanged" />
+                            <Button x:Name="BrowseBgButton"
+                                    Grid.Column="1"
+                                    Content="浏览…"
+                                    Padding="12,5"
+                                    Margin="8,0,0,0"
+                                    AutomationProperties.AutomationId="BtnBrowseBg"
+                                    TabIndex="43"
+                                    Click="OnBrowseBgClick" />
+                            <Button x:Name="BgClearButton"
+                                    Grid.Column="2"
+                                    Content="清除"
+                                    Padding="12,5"
+                                    Margin="8,0,0,0"
+                                    AutomationProperties.AutomationId="BtnBgClear"
+                                    TabIndex="44"
+                                    Click="OnBgClearClick" />
+                        </Grid>
+
+                        <!-- ⑤d 填充方式（todo 17）：填充/适应/居中/平铺（fill/fit/center/tile） -->
+                        <TextBlock Text="填充方式"
+                                   Margin="0,12,0,0"
+                                   FontSize="{StaticResource FontSizeSmall}"
+                                   Foreground="{StaticResource TextSecondaryBrush}" />
+                        <ComboBox x:Name="BgFitBox"
+                                  AutomationProperties.AutomationId="CmbBgFit"
+                                  TabIndex="45"
+                                  Margin="0,6,0,0"
+                                  HorizontalAlignment="Left"
+                                  MinWidth="160"
+                                  Style="{StaticResource SettingsComboBoxStyle}">
+                            <ComboBoxItem Content="填充（拉伸铺满）" />
+                            <ComboBoxItem Content="适应（完整显示）" />
+                            <ComboBoxItem Content="居中（原始大小）" />
+                            <ComboBoxItem Content="平铺（重复排列）" />
+                        </ComboBox>
+
+                        <!-- ⑤e 裁剪预览（todo 17）：图上显示可拖拽矩形选区——
+                             边缘/角点拖拽缩放、内部拖拽平移，不拉伸变形（预览 Uniform 显示）；
+                             输出归一化矩形（0~1）到 BackgroundCrop；无图时隐藏 -->
+                        <TextBlock Text="裁剪选区"
+                                   Margin="0,12,0,0"
+                                   FontSize="{StaticResource FontSizeSmall}"
+                                   Foreground="{StaticResource TextSecondaryBrush}" />
+                        <Border x:Name="CropPreview"
+                                Height="120"
+                                Margin="0,6,0,0"
+                                CornerRadius="8"
+                                Background="{DynamicResource InputBackgroundBrush}"
+                                BorderBrush="{StaticResource CardBorderBrush}"
+                                BorderThickness="1"
+                                ClipToBounds="True"
+                                AutomationProperties.AutomationId="CropPreview">
+                            <Grid>
+                                <Image x:Name="CropPreviewImage"
+                                       Stretch="Uniform" />
+                                <Canvas x:Name="CropCanvas"
+                                        Background="Transparent"
+                                        MouseLeftButtonDown="OnCropMouseDown"
+                                        MouseMove="OnCropMouseMove"
+                                        MouseLeftButtonUp="OnCropMouseUp">
+                                    <Border x:Name="CropSelection"
+                                            Background="#334C9EFF"
+                                            BorderBrush="#FF4C9EFF"
+                                            BorderThickness="2"
+                                            CornerRadius="3" />
+                                </Canvas>
+                            </Grid>
+                        </Border>
+                        <TextBlock x:Name="CropValueText"
+                                   AutomationProperties.AutomationId="CropValueText"
+                                   Margin="0,4,0,0"
+                                   FontSize="{StaticResource FontSizeSmall}"
+                                   Foreground="{StaticResource TextSecondaryBrush}"
+                                   Text="未选择图片" />
 
                         <!-- ⑥ 自动收缩开关（关闭后常驻展开） -->
                         <CheckBox x:Name="AutoCollapseBox"

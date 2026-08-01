@@ -54,6 +54,8 @@ public partial class SummaryWindow : Window
         {
             _store = new EntryStore(EntryStore.DefaultDbPath());
         }
+        // todo 17 多层背景：与 MainWidget 同一入口——底层背景图/渐变 + 中层遮罩。
+        CardBackground.Apply(CardImageLayer, CardShadeLayer, settings);
     }
 
     /// <summary>
@@ -118,6 +120,8 @@ public partial class SummaryWindow : Window
         if (acrylic)
         {
             CardBorder.Background = (Brush)FindResource("AcrylicTintBrush");
+            // todo 17：清空多层背景的两层，避免图/渐变盖住丙烯酸模糊。
+            CardBackground.ApplyAcrylic(CardImageLayer, CardShadeLayer);
         }
         AutomationProperties.SetHelpText(this, acrylic ? "acrylic:1" : "acrylic:0");
 

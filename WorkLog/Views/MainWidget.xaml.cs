@@ -84,6 +84,10 @@ public partial class MainWidget : Window
             ? DefaultWidgetTitle
             : _settings.WidgetTitle.Trim();
 
+        // todo 17 多层背景：底层背景图（裁剪+填充，无图回退主题渐变）+ 中层遮罩
+        // （按 CardOpacity），内容层在最上不透明——文字始终可读。
+        CardBackground.Apply(CardImageLayer, CardShadeLayer, _settings);
+
         // 锁定按钮初始图标与持久化状态对齐（todo 12：🔓 解锁 / 🔒 锁定）。
         BtnLock.Content = _settings.WindowLocked ? "🔒" : "🔓";
 
@@ -158,6 +162,8 @@ public partial class MainWidget : Window
         {
             // 丙烯酸生效：以深色 tint 叠加替换渐变背景，让模糊桌面透出。
             CardBorder.Background = (System.Windows.Media.Brush)FindResource("AcrylicTintBrush");
+            // todo 17：清空多层背景的两层，避免图/渐变盖住丙烯酸模糊。
+            CardBackground.ApplyAcrylic(CardImageLayer, CardShadeLayer);
         }
 
         // 吸附：SourceInitialized 后立即钉底 + 工具窗口样式（不进 Alt+Tab）。
