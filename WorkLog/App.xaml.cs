@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.IO;
 using System.Threading;
 using System.Windows;
@@ -45,14 +46,20 @@ public partial class App : Application
             return;
         }
 
+        // 设置与主题必须在 base.OnStartup（StartupUri 解析 MainWidget.xaml）之前完成：
+        // 主题覆盖同名资源 key 后，窗口 XAML 的 StaticResource/样式 Setter 的
+        // DynamicResource 才能在解析时取到浅色系（todo 15）。
+        var settingsService = new SettingsService();
+        var settings = settingsService.Load();
+        ApplyTheme(settings.Theme);
+
         base.OnStartup(e);
         ShutdownMode = ShutdownMode.OnExplicitShutdown;
 
         // 开机自启确保：Settings.AutoStart 为唯一事实来源（true→写 Run 值；false→删）。
-        var settings = new SettingsService();
-        AutoStart.Ensure(settings.Load().AutoStart);
+        AutoStart.Ensure(settings.AutoStart);
 
-        _tray = new TrayService(settings);
+        _tray = new TrayService(settingsService);
 
         // MainWidget（StartupUri）在 OnStartup 返回后才创建：等 ApplicationIdle 时
         // 其 hWnd 已就绪（SourceInitialized 已触发），再注册全局热键。
@@ -82,7 +89,9 @@ public partial class App : Application
 
         try
         {
-            var store = new EntryStore(); // 构造即 CreateDirectory + 建表。
+            // 与正常启动同一路径解析（todo 15）：--seed 也写入用户配置的数据库。
+            var settings = new SettingsService();
+            var store = new EntryStore(settings.Load().ResolveDbPath());
             SeedLoader.LoadFromFile(store, seedPath);
             Environment.Exit(0);
         }
@@ -127,11 +136,32 @@ public partial class App : Application
         return false; // 重试仍失败也直接退出（调用方 Environment.Exit）。
     }
 
-    /// <summary>后台线程：等待唤起信号，转回 UI 线程执行唤起行为。</summary>
+    /// <summary>后台线程：等待唤起信号，转回 UI 线程执行唤起行为。
+    /// 每次循环重读 _showSignal（可被置 null）+ 捕获 ObjectDisposedException：
+    /// 设置变更重启路径会 Dispose 信号量，阻塞中的 WaitOne 可能抛异常——绝不能让
+    /// 后台线程的未处理异常打断重启/退出流程。</summary>
     private void ShowSignalLoop()
     {
-        while (_showSignal is not null && _showSignal.WaitOne())
+        while (true)
         {
+            var signal = _showSignal;
+            if (signal is null)
+            {
+                return;
+            }
+            bool signaled;
+            try
+            {
+                signaled = signal.WaitOne();
+            }
+            catch (ObjectDisposedException)
+            {
+                return;   // 重启/退出路径已 Dispose：线程正常结束
+            }
+            if (!signaled)
+            {
+                return;
+            }
             try
             {
                 Application.Current.Dispatcher.BeginInvoke(WakeUpWidget);
@@ -139,7 +169,7 @@ public partial class App : Application
             catch (TaskCanceledException)
             {
                 // 应用正在退出、Dispatcher 已关闭：丢弃本次唤起。
-                break;
+                return;
             }
         }
     }
@@ -182,10 +212,65 @@ public partial class App : Application
     protected override void OnExit(ExitEventArgs e)
     {
         // 托盘"退出"路径已在 OnExitClicked 释放图标；此处兜底防泄漏。
+        // 设置变更重启路径（RestartForSettingsChange）已 Dispose 并把字段置 null，跳过。
         _hotkey?.Dispose();
         _tray?.Dispose();
         _showSignal?.Dispose();
         _mutex?.Dispose();
         base.OnExit(e);
+    }
+
+    /// <summary>
+    /// 设置变更（DbPath/Theme）后的自动重启（todo 15 设置中心）：
+    /// 1) 先启动新进程（成功才继续，失败返回 false 由调用方回滚设置并提示）；
+    /// 2) 释放 Mutex（新进程成为首实例的关键——新进程可能在重试窗口内争抢单实例锁，
+    ///    故 Mutex 必须最先释放）；
+    /// 3) 依次释放信号量/热键/托盘（后台信号线程已在 ShowSignalLoop 内安全兜底）；
+    /// 4) Shutdown() 结束当前进程。新进程启动时 Mutex 已释放 → 正常成为首实例。
+    /// </summary>
+    internal bool RestartForSettingsChange()
+    {
+        try
+        {
+            Process.Start(new ProcessStartInfo(Environment.ProcessPath!) { UseShellExecute = true });
+        }
+        catch
+        {
+            // 启动新进程失败：不动现有资源，由调用方回滚设置并提示。
+            return false;
+        }
+
+        _mutex?.Dispose();
+        _mutex = null;
+        _showSignal?.Dispose();
+        _showSignal = null;
+        _hotkey?.Dispose();
+        _hotkey = null;
+        _tray?.Dispose();
+        _tray = null;
+        Shutdown();
+        return true;
+    }
+
+    /// <summary>
+    /// 主题生效（todo 15）：Theme=="light" 时用 App.xaml 的 *Light 变体覆盖同名资源 key。
+    /// 必须在任何窗口 XAML 解析之前调用（OnStartup 内、base.OnStartup 之前），
+    /// 窗口/模板的 StaticResource 与样式 Setter 的 DynamicResource 才能在解析时取到浅色系。
+    /// </summary>
+    private static void ApplyTheme(string theme)
+    {
+        if (!string.Equals(theme, "light", StringComparison.OrdinalIgnoreCase))
+        {
+            return;
+        }
+        var r = Current.Resources;
+        r["CardGradientBrush"] = r["CardGradientBrushLight"];
+        r["TextPrimaryBrush"] = r["TextPrimaryBrushLight"];
+        r["TextSecondaryBrush"] = r["TextSecondaryBrushLight"];
+        r["TextPlaceholderBrush"] = r["TextPlaceholderBrushLight"];
+        r["CardBorderBrush"] = r["CardBorderBrushLight"];
+        r["InputBackgroundBrush"] = r["InputBackgroundBrushLight"];
+        r["ToastBackgroundBrush"] = r["ToastBackgroundBrushLight"];
+        r["AcrylicTintBrush"] = r["AcrylicTintLightBrush"];
     }
 }

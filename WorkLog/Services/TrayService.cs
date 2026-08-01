@@ -67,6 +67,11 @@ public sealed class TrayService : IDisposable
         monthSummaryItem.Click += (_, _) => OpenSummary("month");
         menu.Items.Add(monthSummaryItem);
 
+        // todo 15：托盘"设置"菜单 → 设置中心（数据库路径/热键/自启/锁定/主题/自动收缩/标题）。
+        var settingsItem = new ToolStripMenuItem("设置");
+        settingsItem.Click += (_, _) => OpenSettingsWindow();
+        menu.Items.Add(settingsItem);
+
         _autoStartItem = new ToolStripMenuItem("开机自启")
         {
             CheckOnClick = true,
@@ -145,6 +150,29 @@ public sealed class TrayService : IDisposable
                 _toggleItem.Checked = widget.IsVisible;
             }
         };
+    }
+
+    /// <summary>
+    /// 打开设置中心（todo 15）：单例 static 复用（与 SummaryWindow 同一模式），
+    /// Owner=MainWidget。Owner 隐藏时 WPF 会连带隐藏 owned 窗口，故先确保便签可见。
+    /// </summary>
+    private static SettingsWindow? _settingsWindow;
+
+    private void OpenSettingsWindow()
+    {
+        if (Application.Current.MainWindow is MainWidget widget && !widget.IsVisible)
+        {
+            widget.Show();
+            widget.FadeIn();
+        }
+        if (_settingsWindow is { IsVisible: true })
+        {
+            _settingsWindow.Activate();
+            return;
+        }
+        _settingsWindow = new SettingsWindow();
+        _settingsWindow.Owner = Application.Current.MainWindow;
+        _settingsWindow.Show();
     }
 
     private void OnAutoStartClicked(object? sender, EventArgs e)

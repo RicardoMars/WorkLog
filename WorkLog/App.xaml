@@ -2,6 +2,7 @@
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:sys="clr-namespace:System;assembly=mscorlib"
+             xmlns:local="clr-namespace:WorkLog.Views"
              StartupUri="Views/MainWidget.xaml">
     <Application.Resources>
 
@@ -23,6 +24,22 @@
         <SolidColorBrush x:Key="AcrylicTintBrush" Color="#33000000" />
         <SolidColorBrush x:Key="ToastBackgroundBrush" Color="#E6212B36" />
 
+        <!-- ==================== Light theme variants (todo 15) ====================
+             设置中心主题切换：App.OnStartup 按 settings.Theme=="light" 用这些 key 覆盖
+             同名资源（须在窗口 XAML 解析前完成——StaticResource 在窗口解析时取值；
+             样式级 Setter 用 DynamicResource 以便覆盖后跟随生效）。 -->
+        <SolidColorBrush x:Key="TextPrimaryBrushLight" Color="#1A222B" />
+        <SolidColorBrush x:Key="TextSecondaryBrushLight" Color="#99212B36" />
+        <SolidColorBrush x:Key="TextPlaceholderBrushLight" Color="#66212B36" />
+        <SolidColorBrush x:Key="CardBorderBrushLight" Color="#26212B36" />
+        <SolidColorBrush x:Key="InputBackgroundBrushLight" Color="#14212B36" />
+        <SolidColorBrush x:Key="ToastBackgroundBrushLight" Color="#F0F5F7FA" />
+        <SolidColorBrush x:Key="AcrylicTintLightBrush" Color="#33FFFFFF" />
+        <LinearGradientBrush x:Key="CardGradientBrushLight" StartPoint="0,0" EndPoint="0,1">
+            <GradientStop Color="#CCF5F7FA" Offset="0.0" />
+            <GradientStop Color="#B3E8ECF1" Offset="1.0" />
+        </LinearGradientBrush>
+
         <!-- ==================== Card surface ==================== -->
         <!-- 渐变 80%->70% 不透明度（视觉层规格）。注意：DropShadowEffect 会使半透明渐变
              的实际渲染 alpha 比名义值低约 6-9%（Win11 26200 实测，effect 离屏渲染怪癖），
@@ -40,10 +57,12 @@
                           Opacity="0.45" />
 
         <!-- ==================== Base text ==================== -->
+        <!-- 主题相关色用 DynamicResource（todo 15）：App.OnStartup 覆盖同名 key 后
+             已解析的样式/模板仍能跟随新值（StaticResource 在样式解析时即固定）。 -->
         <Style TargetType="TextBlock">
             <Setter Property="FontFamily" Value="{StaticResource AppFontFamily}" />
             <Setter Property="FontSize" Value="{StaticResource FontSizeBody}" />
-            <Setter Property="Foreground" Value="{StaticResource TextPrimaryBrush}" />
+            <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
             <Setter Property="TextOptions.TextFormattingMode" Value="Display" />
         </Style>
 
@@ -51,10 +70,10 @@
         <Style TargetType="TextBox">
             <Setter Property="FontFamily" Value="{StaticResource AppFontFamily}" />
             <Setter Property="FontSize" Value="{StaticResource FontSizeBody}" />
-            <Setter Property="Foreground" Value="{StaticResource TextPrimaryBrush}" />
+            <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
             <Setter Property="CaretBrush" Value="{StaticResource AccentBrush}" />
             <Setter Property="Height" Value="36" />
-            <Setter Property="Background" Value="{StaticResource InputBackgroundBrush}" />
+            <Setter Property="Background" Value="{DynamicResource InputBackgroundBrush}" />
             <Setter Property="BorderBrush" Value="Transparent" />
             <Setter Property="BorderThickness" Value="1" />
             <Setter Property="VerticalContentAlignment" Value="Center" />
@@ -72,8 +91,8 @@
                                               VerticalAlignment="Center" />
                                 <TextBlock x:Name="Placeholder"
                                            Margin="14,0,0,0"
-                                           Text="今天做了什么？回车保存"
-                                           Foreground="{StaticResource TextPlaceholderBrush}"
+                                           Text="{Binding (local:TextBoxEx.Placeholder), RelativeSource={RelativeSource TemplatedParent}}"
+                                           Foreground="{DynamicResource TextPlaceholderBrush}"
                                            IsHitTestVisible="False"
                                            VerticalAlignment="Center"
                                            Visibility="Collapsed" />
@@ -100,7 +119,7 @@
         <Style TargetType="Button">
             <Setter Property="FontFamily" Value="{StaticResource AppFontFamily}" />
             <Setter Property="FontSize" Value="{StaticResource FontSizeBody}" />
-            <Setter Property="Foreground" Value="{StaticResource TextPrimaryBrush}" />
+            <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
             <Setter Property="Background" Value="Transparent" />
             <Setter Property="BorderThickness" Value="0" />
             <Setter Property="Cursor" Value="Hand" />

@@ -28,6 +28,10 @@ public class SettingsServiceTests
             Assert.Null(settings.WindowX);
             Assert.Null(settings.WindowY);
             Assert.False(settings.WindowLocked);   // todo 12: 默认解锁
+            Assert.Null(settings.DbPath);          // todo 15: 默认用 %APPDATA% 库
+            Assert.Equal("dark", settings.Theme);  // todo 15: 默认深色
+            Assert.True(settings.AutoCollapse);    // todo 15: 默认自动收缩开
+            Assert.Equal("📋 工作日志", settings.WidgetTitle); // todo 15: 默认标题
             Assert.True(File.Exists(path), "Load must rebuild the settings file when missing");
         }
         finally
@@ -104,6 +108,10 @@ public class SettingsServiceTests
                 WindowY = -40,
                 AutoStart = false,
                 WindowLocked = true,
+                DbPath = @"C:\tmp\mydb.db",       // todo 15
+                Theme = "light",                  // todo 15
+                AutoCollapse = false,             // todo 15
+                WidgetTitle = "我的工作日志",      // todo 15
             });
 
             var loaded = service.Load();
@@ -112,6 +120,10 @@ public class SettingsServiceTests
             Assert.Equal(-40, loaded.WindowY);
             Assert.False(loaded.AutoStart);
             Assert.True(loaded.WindowLocked);
+            Assert.Equal(@"C:\tmp\mydb.db", loaded.DbPath);
+            Assert.Equal("light", loaded.Theme);
+            Assert.False(loaded.AutoCollapse);
+            Assert.Equal("我的工作日志", loaded.WidgetTitle);
         }
         finally
         {
@@ -179,10 +191,93 @@ public class SettingsServiceTests
             Assert.Equal("Ctrl+Alt+L", settings.Hotkey); // missing -> default
             Assert.True(settings.AutoStart);             // missing -> default
             Assert.False(settings.WindowLocked);         // missing -> default（todo 12）
+            Assert.Null(settings.DbPath);                // missing -> default（todo 15）
+            Assert.Equal("dark", settings.Theme);        // missing -> default（todo 15）
+            Assert.True(settings.AutoCollapse);          // missing -> default（todo 15）
+            Assert.Equal("📋 工作日志", settings.WidgetTitle); // missing -> default（todo 15）
         }
         finally
         {
             Directory.Delete(dir, recursive: true);
         }
+    }
+
+    [Fact]
+    public void Load_InvalidTheme_FallsBackToDark()
+    {
+        var dir = NewTempDir();
+        Directory.CreateDirectory(dir);
+        try
+        {
+            var path = Path.Combine(dir, "settings.json");
+            File.WriteAllText(path, "{ \"theme\": \"pink\" }");
+            var service = new SettingsService(path);
+
+            var settings = service.Load();
+
+            Assert.Equal("dark", settings.Theme);   // 非法主题回退默认（todo 15）
+        }
+        finally
+        {
+            Directory.Delete(dir, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void Load_WhitespaceTitle_FallsBackToDefault()
+    {
+        var dir = NewTempDir();
+        Directory.CreateDirectory(dir);
+        try
+        {
+            var path = Path.Combine(dir, "settings.json");
+            File.WriteAllText(path, "{ \"widgetTitle\": \"   \" }");
+            var service = new SettingsService(path);
+
+            var settings = service.Load();
+
+            Assert.Equal("📋 工作日志", settings.WidgetTitle);   // 空白标题回退默认（todo 15）
+        }
+        finally
+        {
+            Directory.Delete(dir, recursive: true);
+        }
+    }
+
+    // ---------------- ResolveDbPath（todo 15：数据库路径解析） ----------------
+
+    [Fact]
+    public void ResolveDbPath_NullOrWhitespace_ReturnsDefaultDbPath()
+    {
+        Assert.Equal(EntryStore.DefaultDbPath(), new SettingsData().ResolveDbPath());
+        Assert.Equal(EntryStore.DefaultDbPath(), new SettingsData { DbPath = "" }.ResolveDbPath());
+        Assert.Equal(EntryStore.DefaultDbPath(), new SettingsData { DbPath = "   " }.ResolveDbPath());
+    }
+
+    [Fact]
+    public void ResolveDbPath_CustomPath_CreatesDirectoryAndReturnsPath()
+    {
+        var dir = NewTempDir();
+        try
+        {
+            var dbPath = Path.Combine(dir, "sub", "mydb.db");
+            var settings = new SettingsData { DbPath = dbPath };
+
+            var resolved = settings.ResolveDbPath();
+
+            Assert.Equal(dbPath, resolved);
+            Assert.True(Directory.Exists(Path.GetDirectoryName(dbPath)), "custom db directory must be created");
+        }
+        finally
+        {
+            Directory.Delete(dir, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void ResolveDbPath_FileWithoutDirectory_ReturnsAsIs()
+    {
+        // 无目录部分的相对文件名：不做建目录（GetDirectoryName 为空），原样返回。
+        Assert.Equal("mydb.db", new SettingsData { DbPath = "mydb.db" }.ResolveDbPath());
     }
 }

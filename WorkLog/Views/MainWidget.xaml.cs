@@ -29,8 +29,8 @@ namespace WorkLog.Views;
 public partial class MainWidget : Window
 {
     // ---- 悬停展开/收起常量（todo 11）----
-    /// <summary>收起态标题：仅显示细标题条文案（展开态才显示完整标题）。</summary>
-    private const string CollapsedTitle = "📋 工作日志";
+    /// <summary>默认便签标题（todo 15：可经设置中心改为自定义标题）。</summary>
+    private const string DefaultWidgetTitle = "📋 工作日志";
     /// <summary>展开/收起高度动画时长（ms）。</summary>
     private const double ExpandAnimMilliseconds = 150;
     /// <summary>鼠标移出后到收起的延时（ms）。</summary>
@@ -41,7 +41,9 @@ public partial class MainWidget : Window
     private readonly DispatcherTimer _repinTimer;
     private readonly DispatcherTimer _desktopHealthTimer;
     private readonly DispatcherTimer _collapseTimer;
-    private readonly EntryStore _store = new();
+    private readonly EntryStore _store;
+    /// <summary>收起态标题（todo 15：自定义标题；展开态 = 标题 + 日期/条数后缀）。</summary>
+    private readonly string _collapsedTitle;
     /// <summary>当前处于"删除？[删除][取消]"确认态的条目 Id 集合（todo 13：删除/取消/列表重建后
     /// 据此恢复其他行的确认态，避免 RefreshAll 重建容器时全部丢失）。</summary>
     private readonly HashSet<long> _confirmingIds = new();
@@ -53,7 +55,7 @@ public partial class MainWidget : Window
     private double _expandedHeight;      // 展开态窗口高度（内容自然高，RefreshAll/OnLoaded 后缓存）
     private double _collapsedHeight;     // 收起态窗口高度（标题行 + 上下 32px 投影空间）
     private bool _isExpanded;            // 当前是否展开（收起动画 Completed 后内容区才折叠）
-    private string _fullTitle = CollapsedTitle;   // 展开态完整标题（📋 工作日志 · M月d日 周X · N 条）
+    private string _fullTitle = DefaultWidgetTitle;   // 展开态完整标题（📋 工作日志 · M月d日 周X · N 条）
 
     /// <summary>
     /// SummaryWindow 共享单例（托盘与便签共用同一窗口实例）：由 MainWidget.OpenSummary 与
@@ -67,6 +69,20 @@ public partial class MainWidget : Window
         InitializeComponent();
 
         _settings = _settingsService.Load();
+        // 数据源：设置中心配置的数据库路径（todo 15；null → 默认 %APPDATA% 库）。
+        // 自定义路径不可用（目录不可写/文件损坏等）时回退默认库——配置错误绝不能让
+        // 应用启动崩溃（设置中心保存前已做可写性校验，此处兜底手改 settings.json 的场景）。
+        try
+        {
+            _store = new EntryStore(_settings.ResolveDbPath());
+        }
+        catch (Exception)
+        {
+            _store = new EntryStore(EntryStore.DefaultDbPath());
+        }
+        _collapsedTitle = string.IsNullOrWhiteSpace(_settings.WidgetTitle)
+            ? DefaultWidgetTitle
+            : _settings.WidgetTitle.Trim();
 
         // 锁定按钮初始图标与持久化状态对齐（todo 12：🔓 解锁 / 🔒 锁定）。
         BtnLock.Content = _settings.WindowLocked ? "🔒" : "🔓";
@@ -205,9 +221,14 @@ public partial class MainWidget : Window
 
     /// <summary>鼠标移出窗口 → 武装 0.8s 收起定时器（焦点守卫：正在输入不武装）。
     /// 守卫只看输入框：窗口因启动/唤起被激活而持有键盘焦点（焦点在窗口根/ScrollViewer）
-    /// 不算"正在输入"，鼠标移出照常收起。</summary>
+    /// 不算"正在输入"，鼠标移出照常收起。todo 15：自动收缩开关关闭时永不武装。</summary>
     private void OnWindowMouseLeave(object sender, MouseEventArgs e)
     {
+        if (!_settings.AutoCollapse)
+        {
+            _collapseTimer.Stop();
+            return;
+        }
         // 启动前检查：正在输入（键盘焦点在输入框内）时，即使鼠标移出也不启动收起。
         if (InputBox.IsKeyboardFocusWithin)
         {
@@ -223,7 +244,7 @@ public partial class MainWidget : Window
     {
         _collapseTimer.Stop();
         // 触发时再检查一次：延时期间用户可能已把键盘焦点切回输入框（如键盘导航）。
-        if (InputBox.IsKeyboardFocusWithin || !IsVisible)
+        if (!_settings.AutoCollapse || InputBox.IsKeyboardFocusWithin || !IsVisible)
         {
             return;
         }
@@ -270,10 +291,11 @@ public partial class MainWidget : Window
     /// <summary>
     /// 收起：动画高度到细标题条高；Completed 后才把内容区折叠（否则动画中内容被压缩变形）。
     /// 动画期间鼠标移回（Expand 重开）时动画被替换、Completed 不触发，内容保持可见。
+    /// todo 15：自动收缩开关关闭时永不收起（常驻展开）。
     /// </summary>
     private void Collapse()
     {
-        if (!_isExpanded)
+        if (!_isExpanded || !_settings.AutoCollapse)
         {
             return;
         }
@@ -288,7 +310,7 @@ public partial class MainWidget : Window
             if (!_isExpanded)
             {
                 SetContentVisibility(false);
-                TitleText.Text = CollapsedTitle;
+                TitleText.Text = _collapsedTitle;
             }
         };
         BeginAnimation(HeightProperty, anim);
@@ -340,7 +362,12 @@ public partial class MainWidget : Window
         SizeToContent = SizeToContent.Manual;
         Height = _collapsedHeight;
         _isExpanded = false;
-        TitleText.Text = CollapsedTitle;
+        TitleText.Text = _collapsedTitle;
+        // todo 15：自动收缩开关关闭 → 启动即常驻展开。
+        if (!_settings.AutoCollapse)
+        {
+            Expand();
+        }
     }
 
     /// <summary>
@@ -420,8 +447,9 @@ public partial class MainWidget : Window
         var week = WeekRange.Get(now);
         var month = MonthRange.Get(now);
         // 完整标题只在展开态显示；收起态保持短标题（todo 11）。
-        _fullTitle = $"📋 工作日志 · {now:M月d日} 周{WeekdayCn(now)} · {today.Count} 条";
-        TitleText.Text = _isExpanded ? _fullTitle : CollapsedTitle;
+        // todo 15：标题前缀取自定义标题（默认 📋 工作日志）。
+        _fullTitle = $"{_collapsedTitle} · {now:M月d日} 周{WeekdayCn(now)} · {today.Count} 条";
+        TitleText.Text = _isExpanded ? _fullTitle : _collapsedTitle;
         StatsTodayRun.Text = $"今日 {today.Count} 条";
         StatsWeekRun.Text = $"本周 {_store.CountRange(week.Start, week.End)} 条";
         StatsMonthRun.Text = $"本月 {_store.CountRange(month.Start, month.End)} 条";

@@ -32,7 +32,7 @@ public partial class SummaryWindow : Window
     private const string TabMonth = "month";
     private const string TabDate = "date";
 
-    private readonly EntryStore _store = new();
+    private readonly EntryStore _store;
     private string _selectedTab = TabWeek;
     private DateTime _selectedDate = DateTime.Today;
     private List<Entry> _weekEntries = new();
@@ -42,6 +42,18 @@ public partial class SummaryWindow : Window
     public SummaryWindow()
     {
         InitializeComponent();
+        // 数据源：设置中心配置的数据库路径（todo 15；null → 默认 %APPDATA% 库），
+        // 与 MainWidget 同一解析，保证两个窗口看到同一份数据；不可用路径回退默认库
+        // （与 MainWidget 相同兜底，配置错误绝不让汇总窗口打开失败）。
+        var settings = new SettingsService().Load();
+        try
+        {
+            _store = new EntryStore(settings.ResolveDbPath());
+        }
+        catch (Exception)
+        {
+            _store = new EntryStore(EntryStore.DefaultDbPath());
+        }
     }
 
     /// <summary>

@@ -1,6 +1,7 @@
 <Window x:Class="WorkLog.Views.MainWidget"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:local="clr-namespace:WorkLog.Views"
         Title="工作日志"
         Width="340"
         SizeToContent="Manual"
@@ -164,9 +165,10 @@
                             <Run x:Name="StatsMonthRun" Text="本月 0 条" />
                         </Hyperlink>
                     </TextBlock>
-                    <!-- 输入行：回车即存 -->
+                    <!-- 输入行：回车即存（todo 15：占位文案改经附加属性注入，全局模板默认空占位） -->
                     <TextBox x:Name="InputBox"
                              AutomationProperties.AutomationId="InputBox"
+                             local:TextBoxEx.Placeholder="今天做了什么？回车保存"
                              Margin="0,10,0,0"
                              KeyDown="OnInputKeyDown" />
                     <!-- 按钮行：本周汇总 / 本月汇总（todo 7 接线，占位防崩） -->
