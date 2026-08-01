@@ -33,6 +33,8 @@ public partial class MainWidget : Window
     private const string DefaultWidgetTitle = "📋 工作日志";
     /// <summary>展开/收起高度动画时长（ms）。</summary>
     private const double ExpandAnimMilliseconds = 150;
+    /// <summary>内容区淡出/淡入时长（ms，todo 19 两阶段抽屉动画）。</summary>
+    private const double ContentFadeMilliseconds = 60;
     /// <summary>鼠标移出后到收起的延时（ms）。</summary>
     private const double CollapseDelayMilliseconds = 800;
 
@@ -56,6 +58,33 @@ public partial class MainWidget : Window
     private double _collapsedHeight;     // 收起态窗口高度（标题行 + 上下 32px 投影空间）
     private bool _isExpanded;            // 当前是否展开（收起动画 Completed 后内容区才折叠）
     private string _fullTitle = DefaultWidgetTitle;   // 展开态完整标题（📋 工作日志 · M月d日 周X · N 条）
+
+    // ---- 两阶段抽屉动画链状态（todo 19）----
+    /// <summary>动画链阶段：None = 无动画稳定态；其余 = 进行中的链与阶段。
+    /// 驱动 FocusInput 的"链完成后聚焦"（热键唤起时内容区尚 Collapsed、即刻聚焦会落空）。</summary>
+    private enum AnimStage
+    {
+        None,
+        ExpandHeight,     // 展开链：窗口高度动画（内容仍 Collapsed，仅标题行+背景参与布局）
+        ExpandFadeIn,     // 展开链：内容区淡入
+        CollapseFadeOut,  // 收起链：内容区淡出（Opacity 1→0，无重排）
+        CollapseHeight,   // 收起链：窗口高度动画（内容已折叠）
+    }
+
+    /// <summary>动画链代际令牌（todo 19）：每次取消/开始新链时自增。各链 Completed 处理器
+    /// 捕获启动时令牌，令牌不匹配（链已被打断/替换——展开中再收起、收起中再展开）则一律
+    /// 不执行收尾，保证被中断后由新链接管、最终态一致（展开=内容可见+完整高度+投影；
+    /// 收起=标题行高度+投影）。</summary>
+    private int _animToken;
+    private AnimStage _animStage = AnimStage.None;
+    /// <summary>待聚焦标记（todo 19）：热键/单实例唤起（FocusInput）在展开链进行中设置，
+    /// 由展开链最终 Completed 执行聚焦（此时内容区已可见、Focus 才有效）。</summary>
+    private bool _pendingFocusRequest;
+    /// <summary>动画期间投影是否已临时移除（todo 19）：保证移除/恢复各只生效一次。</summary>
+    private bool _shadowRemoved;
+    private UIElement[]? _contentElements;
+    /// <summary>内容区四元素（淡出/淡入/显隐统一处理）。</summary>
+    private UIElement[] ContentElements => _contentElements ??= new UIElement[] { ContentZone, StatsText, InputBox, ButtonsRow };
 
     /// <summary>
     /// 收起态背景顶部过渡色（todo 18）：构造时从 CardBackground.Apply 的 out 参数取得
@@ -214,19 +243,39 @@ public partial class MainWidget : Window
     }
 
     /// <summary>聚焦输入框（todo 9 热键/单实例唤起的收尾动作）：键盘焦点落到 InputBox。
-    /// 用户主动唤起 = 要完整卡片，先强制展开（todo 11）。</summary>
+    /// 用户主动唤起 = 要完整卡片，先强制展开（todo 11）。
+    /// todo 19：展开链进行中内容区仍 Collapsed、此刻 Focus() 会落空——标记待聚焦，
+    /// 由展开链最终 Completed 在内容区可见后执行（_pendingFocusRequest）。</summary>
     public void FocusInput()
     {
         RequestExpand();   // 用户主动唤起 → 强制展开完整卡片
+        if (_animStage == AnimStage.None && ContentZone.Visibility == Visibility.Visible)
+        {
+            FocusInputNow();
+        }
+        else
+        {
+            _pendingFocusRequest = true;
+        }
+    }
+
+    /// <summary>实际聚焦（幂等）：清待聚焦标记后聚焦输入框。</summary>
+    private void FocusInputNow()
+    {
+        _pendingFocusRequest = false;
         InputBox.Focus();
         Keyboard.Focus(InputBox);
     }
 
-    // ---------------- 悬停展开/收起（todo 11） ----------------
+    // ---------------- 悬停展开/收起（todo 11 / todo 19） ----------------
     // 双状态固定高度 + Height DoubleAnimation：SizeToContent=Height 与高度动画冲突，
     // 故窗口为 Manual，展开/收起高度分别在 OnLoaded/RefreshAll 后以"临时 SizeToContent=Height
-    // 测 ActualHeight"方式缓存；收起动画 Completed 后才折叠内容区（动画期间内容保持可见，
-    // 避免压缩变形/闪烁）；键盘焦点在窗口内（正在输入）时绝不收起。
+    // 测 ActualHeight"方式缓存。
+    // todo 19 两阶段抽屉动画：收起 = 内容区 60ms 淡出 → 折叠 → 高度动画（期间仅标题行+
+    // 背景布局，成本极低）；展开 = 高度动画（内容仍 Collapsed）→ 内容区一次性布局 +
+    // 60ms 淡入。淡出/淡入/高度动画全程临时移除投影（DropShadowEffect 软件渲染最贵），
+    // 链完成/取消时恢复。链被中断（展开中再收起/收起中再展开）由代际令牌保证最终态一致。
+    // 键盘焦点在窗口内（正在输入）时绝不收起。
 
     /// <summary>鼠标移入窗口 → 立即展开（取消待收起的延时）。</summary>
     private void OnWindowMouseEnter(object sender, MouseEventArgs e)
@@ -273,46 +322,81 @@ public partial class MainWidget : Window
         Expand();
     }
 
-    /// <summary>展开：内容区先恢复可见，再动画高度到展开自然高（150ms 快速）。</summary>
+    /// <summary>
+    /// 展开（todo 19 两阶段抽屉动画）：阶段 1 先动画窗口高度到展开自然高——内容区保持
+    /// Collapsed，高度动画期间窗口内仅标题行+背景层参与布局，成本极低（不再逐帧重排
+    /// 列表/统计/输入框/按钮）；阶段 2 高度到位后内容区一次性布局 + 60ms 淡入，再恢复
+    /// 滚动条与投影。全程临时移除投影（DropShadowEffect 在分层窗口=软件渲染下逐帧重算
+    /// 最贵），链完成/取消时恢复。被打断（收起中重进、收起中热键唤起）时由代际令牌
+    /// 保证旧链收尾不执行、新链从稳定中间态接管。
+    /// </summary>
     private void Expand()
     {
         if (!IsLoaded || _isExpanded)
         {
             return;
         }
+        CancelCurrentAnimation();   // 打断进行中的链（收起淡出/高度动画等），复位到稳定中间态
         _isExpanded = true;
-        // todo 18：展开动画开始时恢复完整图片/渐变 + 遮罩（Apply 重设各层透明度与
-        // out 顶部色），动画全程要么纯单色要么纯图片，绝不出现挤压变形的中间态。
+        _animStage = AnimStage.ExpandHeight;
+        int token = _animToken;     // 本链令牌（CancelCurrentAnimation 已自增，对本链唯一）
+        // 阶段 1 前置：内容区必须折叠（打断收起淡出时内容仍可见——折叠后高度动画期间
+        // 只剩标题行+背景，绝无压缩重排）。
+        SetContentVisibility(false);
+        // todo 18：展开链开始时恢复完整图片/渐变 + 遮罩（Apply 重设各层透明度并输出
+        // 顶部色），动画全程要么纯单色要么纯图片，绝不出现挤压变形的中间态。
         // 丙烯酸分支（分层已清空、由 DWM 模糊承载）不参与。
         if (!Dwm.IsAcrylicActive)
         {
             CardBackground.Apply(CardImageLayer, CardShadeLayer, _settings, out _collapsedTopBrush);
         }
         HideScrollBarsForAnimation();   // 动画期间不弹滚动条（todo 11 follow-up）
-        SetContentVisibility(true);
-        TitleText.Text = _fullTitle;
+        RemoveShadow();                 // 高度动画全程无投影（最贵的逐帧重算）
         if (_expandedHeight <= 0)
         {
             CacheExpandedHeight();
         }
-        var anim = new DoubleAnimation(_expandedHeight, TimeSpan.FromMilliseconds(ExpandAnimMilliseconds))
+
+        // 阶段 1：高度动画到展开自然高（内容仍 Collapsed，仅标题行+背景布局）。
+        var heightAnim = new DoubleAnimation(_expandedHeight, TimeSpan.FromMilliseconds(ExpandAnimMilliseconds))
         {
-            EasingFunction = new QuadraticEase { EasingMode = EasingMode.EaseOut },
+            EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut },
         };
-        anim.Completed += (_, _) =>
+        heightAnim.Completed += (_, _) =>
         {
-            // 展开动画完成（未被收起打断）→ 恢复 Auto：外层仅超高时出条，内部列表滚动提示回归。
-            if (_isExpanded)
+            if (token != _animToken)
             {
-                RestoreScrollBars();
+                return;   // 链已被打断：收尾由新链负责
             }
+            // 阶段 2：内容区一次性布局 + 60ms 淡入。
+            _animStage = AnimStage.ExpandFadeIn;
+            SetContentVisibility(true);
+            TitleText.Text = _fullTitle;
+            AnimateContentOpacity(0, 1, ContentFadeMilliseconds, () =>
+            {
+                if (token != _animToken)
+                {
+                    return;
+                }
+                _animStage = AnimStage.None;
+                ResetContentOpacity();
+                RestoreScrollBars();
+                RestoreShadow();
+                if (_pendingFocusRequest)
+                {
+                    _pendingFocusRequest = false;
+                    FocusInputNow();
+                }
+            });
         };
-        BeginAnimation(HeightProperty, anim);
+        BeginAnimation(HeightProperty, heightAnim);
     }
 
     /// <summary>
-    /// 收起：动画高度到细标题条高；Completed 后才把内容区折叠（否则动画中内容被压缩变形）。
-    /// 动画期间鼠标移回（Expand 重开）时动画被替换、Completed 不触发，内容保持可见。
+    /// 收起（todo 19 两阶段抽屉动画）：阶段 1 内容区 60ms 淡出（纯 Opacity 动画，无任何
+    /// 重排）→ 阶段 2 折叠内容区（Collapsed，彻底退出布局）后再动画窗口高度到标题行——
+    /// 高度动画期间仅标题行+背景层布局，成本极低 → 完成后标题切回收起态并恢复投影。
+    /// 被打断（鼠标移回 RequestExpand / 热键唤起）时新链接管，最终态保证一致。
     /// todo 15：自动收缩开关关闭时永不收起（常驻展开）。
     /// </summary>
     private void Collapse()
@@ -321,28 +405,129 @@ public partial class MainWidget : Window
         {
             return;
         }
+        CancelCurrentAnimation();   // 打断进行中的链（展开高度动画/淡入等），复位到稳定中间态
         _isExpanded = false;
-        // todo 18：收起动画开始时把背景切为图片顶部提取的单一过渡色（SolidColorBrush，
+        _pendingFocusRequest = false;   // 收起链不会聚焦：作废任何待聚焦请求
+        int token = _animToken;
+        // todo 18：收起链开始时把背景切为图片顶部提取的单一过渡色（SolidColorBrush，
         // 随高度收缩无任何挤压变形）；无背景图（渐变可自由收缩）或丙烯酸生效时不切换。
         // 单色同样经 CardShadeLayer 遮罩（CardOpacity 语义不变），收起态标题文字可读。
         if (!Dwm.IsAcrylicActive && _collapsedTopBrush != null)
         {
             CardImageLayer.Background = _collapsedTopBrush;
         }
-        HideScrollBarsForAnimation();   // 收起动画期间内容区尚未折叠，列表也会弹滚动条（todo 11 follow-up）
+        HideScrollBarsForAnimation();
+        RemoveShadow();
+
+        if (ContentZone.Visibility == Visibility.Visible)
+        {
+            // 阶段 1：内容区 60ms 淡出（纯 Opacity，无重排）。
+            _animStage = AnimStage.CollapseFadeOut;
+            AnimateContentOpacity(1, 0, ContentFadeMilliseconds, () =>
+            {
+                if (token != _animToken)
+                {
+                    return;
+                }
+                CollapseContentAndShrink(token);
+            });
+        }
+        else
+        {
+            // 内容已折叠（打断展开链的高度动画阶段时）→ 跳过淡出直接进入高度动画。
+            CollapseContentAndShrink(token);
+        }
+    }
+
+    /// <summary>收起链阶段 2：折叠内容区后动画窗口高度到收起高；完成后收尾（标题/投影）。</summary>
+    private void CollapseContentAndShrink(int token)
+    {
+        _animStage = AnimStage.CollapseHeight;
+        SetContentVisibility(false);
+        ResetContentOpacity();   // 折叠后透明度复位为 1，下次展开链淡入从 0 重新开始
         var anim = new DoubleAnimation(_collapsedHeight, TimeSpan.FromMilliseconds(ExpandAnimMilliseconds))
         {
-            EasingFunction = new QuadraticEase { EasingMode = EasingMode.EaseIn },
+            EasingFunction = new CubicEase { EasingMode = EasingMode.EaseIn },
         };
         anim.Completed += (_, _) =>
         {
-            if (!_isExpanded)
+            if (token != _animToken)
             {
-                SetContentVisibility(false);
-                TitleText.Text = _collapsedTitle;
+                return;
             }
+            _animStage = AnimStage.None;
+            TitleText.Text = _collapsedTitle;
+            RestoreShadow();
         };
         BeginAnimation(HeightProperty, anim);
+    }
+
+    /// <summary>
+    /// 取消进行中的动画链（todo 19）：自增代际令牌（使旧链所有已排队/待执行的 Completed
+    /// 收尾失效）、停掉高度与内容透明度动画、内容透明度复位为 1（链取消后内容若可见立即
+    /// 回到不透明，绝不半透明悬空）、恢复投影。不触碰 _isExpanded——由发起新链的
+    /// Expand/Collapse 各自设置目标态。
+    /// </summary>
+    private void CancelCurrentAnimation()
+    {
+        _animToken++;
+        _animStage = AnimStage.None;
+        BeginAnimation(HeightProperty, null);
+        ResetContentOpacity();
+        RestoreShadow();
+    }
+
+    /// <summary>动画期间临时移除卡片投影（todo 19）：软件渲染下 24px DropShadowEffect
+    /// 逐帧重算是全树最贵的部分，淡出/淡入/高度动画全程不渲染它。</summary>
+    private void RemoveShadow()
+    {
+        if (_shadowRemoved)
+        {
+            return;
+        }
+        _shadowRemoved = true;
+        CardBorder.Effect = null;
+    }
+
+    /// <summary>动画链结束/取消后恢复投影（幂等：仅当移除过才恢复一次）。</summary>
+    private void RestoreShadow()
+    {
+        if (!_shadowRemoved)
+        {
+            return;
+        }
+        _shadowRemoved = false;
+        CardBorder.Effect = (System.Windows.Media.Effects.Effect)FindResource("CardShadowEffect");
+    }
+
+    /// <summary>内容区四元素统一透明度动画（todo 19）：各自 BeginAnimation，全部 Completed
+    /// 后调用回调（任一中途被取消则回调不触发——由调用方代际令牌兜底）。</summary>
+    private void AnimateContentOpacity(double from, double to, double milliseconds, Action? completed)
+    {
+        int remaining = ContentElements.Length;
+        foreach (var element in ContentElements)
+        {
+            var anim = new DoubleAnimation(from, to, TimeSpan.FromMilliseconds(milliseconds));
+            anim.Completed += (_, _) =>
+            {
+                remaining--;
+                if (remaining == 0)
+                {
+                    completed?.Invoke();
+                }
+            };
+            element.BeginAnimation(UIElement.OpacityProperty, anim);
+        }
+    }
+
+    /// <summary>清除内容区透明度动画并复位为 1（折叠后/链取消后调用，展开淡入从头开始）。</summary>
+    private void ResetContentOpacity()
+    {
+        foreach (var element in ContentElements)
+        {
+            element.BeginAnimation(UIElement.OpacityProperty, null);
+            element.Opacity = 1;
+        }
     }
 
     /// <summary>
