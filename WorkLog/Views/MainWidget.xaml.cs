@@ -58,6 +58,14 @@ public partial class MainWidget : Window
     private string _fullTitle = DefaultWidgetTitle;   // 展开态完整标题（📋 工作日志 · M月d日 周X · N 条）
 
     /// <summary>
+    /// 收起态背景顶部过渡色（todo 18）：构造时从 CardBackground.Apply 的 out 参数取得
+    /// 本窗口 settings 背景图顶部提取的单色（无背景图/提取失败为 null——渐变兜底可自由
+    /// 收缩，不切换）。收起时 CardImageLayer 换成该单色，避免 ImageBrush 随窗口高度收缩
+    /// 被垂直挤压变形；展开动画开始时重新 Apply 恢复完整图片。
+    /// </summary>
+    private SolidColorBrush? _collapsedTopBrush;
+
+    /// <summary>
     /// SummaryWindow 共享单例（托盘与便签共用同一窗口实例）：由 MainWidget.OpenSummary 与
     /// TrayService.OpenSummary 读写；Owner/SelectedTab 由各调用方设置。窗口关闭后引用
     /// 保留（IsVisible=false），下次打开时以新实例替换。
@@ -86,7 +94,8 @@ public partial class MainWidget : Window
 
         // todo 17 多层背景：底层背景图（裁剪+填充，无图回退主题渐变）+ 中层遮罩
         // （按 CardOpacity），内容层在最上不透明——文字始终可读。
-        CardBackground.Apply(CardImageLayer, CardShadeLayer, _settings);
+        // todo 18：out 参数顺带取得本窗口背景图的顶部过渡色（收起态单色用）。
+        CardBackground.Apply(CardImageLayer, CardShadeLayer, _settings, out _collapsedTopBrush);
 
         // 锁定按钮初始图标与持久化状态对齐（todo 12：🔓 解锁 / 🔒 锁定）。
         BtnLock.Content = _settings.WindowLocked ? "🔒" : "🔓";
@@ -272,6 +281,13 @@ public partial class MainWidget : Window
             return;
         }
         _isExpanded = true;
+        // todo 18：展开动画开始时恢复完整图片/渐变 + 遮罩（Apply 重设各层透明度与
+        // out 顶部色），动画全程要么纯单色要么纯图片，绝不出现挤压变形的中间态。
+        // 丙烯酸分支（分层已清空、由 DWM 模糊承载）不参与。
+        if (!Dwm.IsAcrylicActive)
+        {
+            CardBackground.Apply(CardImageLayer, CardShadeLayer, _settings, out _collapsedTopBrush);
+        }
         HideScrollBarsForAnimation();   // 动画期间不弹滚动条（todo 11 follow-up）
         SetContentVisibility(true);
         TitleText.Text = _fullTitle;
@@ -306,6 +322,13 @@ public partial class MainWidget : Window
             return;
         }
         _isExpanded = false;
+        // todo 18：收起动画开始时把背景切为图片顶部提取的单一过渡色（SolidColorBrush，
+        // 随高度收缩无任何挤压变形）；无背景图（渐变可自由收缩）或丙烯酸生效时不切换。
+        // 单色同样经 CardShadeLayer 遮罩（CardOpacity 语义不变），收起态标题文字可读。
+        if (!Dwm.IsAcrylicActive && _collapsedTopBrush != null)
+        {
+            CardImageLayer.Background = _collapsedTopBrush;
+        }
         HideScrollBarsForAnimation();   // 收起动画期间内容区尚未折叠，列表也会弹滚动条（todo 11 follow-up）
         var anim = new DoubleAnimation(_collapsedHeight, TimeSpan.FromMilliseconds(ExpandAnimMilliseconds))
         {
@@ -369,6 +392,12 @@ public partial class MainWidget : Window
         Height = _collapsedHeight;
         _isExpanded = false;
         TitleText.Text = _collapsedTitle;
+        // todo 18：启动即停靠收起态——背景同步切为顶部过渡色，避免启动瞬间窗口以收起
+        // 高度显示被挤压的背景图（与 Collapse() 同一语义；无背景图/丙烯酸时不切换）。
+        if (!Dwm.IsAcrylicActive && _collapsedTopBrush != null)
+        {
+            CardImageLayer.Background = _collapsedTopBrush;
+        }
         // todo 15：自动收缩开关关闭 → 启动即常驻展开。
         if (!_settings.AutoCollapse)
         {

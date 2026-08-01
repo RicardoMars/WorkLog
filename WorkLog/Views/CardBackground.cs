@@ -29,12 +29,32 @@ public static class CardBackground
     private const double ShadeCap = 0.25;
 
     /// <summary>
+    /// 收起态顶部过渡色缓存（todo 18）：背景图加载成功后从图片顶部区域提取一次，
+    /// 无背景图 / 提取失败时为 null（渐变兜底可自由收缩，无需切换）。
+    /// 注意：Apply 为三窗口共用静态方法，后调用的窗口会覆盖本静态值——依赖方
+    /// （MainWidget）必须经 Apply 的 out 参数取自己 settings 对应的顶部色，勿依赖此静态值。
+    /// </summary>
+    public static SolidColorBrush? TopColorBrush { get; private set; }
+
+    /// <summary>
     /// 把多层背景应用到卡片的两个层 Border 上（XAML 中位于内容层之下、CardBorder 之内，
     /// x:Name=CardImageLayer / CardShadeLayer）。调用时机：窗口构造后（settings 已加载）。
+    /// 四参重载额外输出本 settings 对应的收起态顶部过渡色（无背景图/失败为 null）。
     /// </summary>
     public static void Apply(Border imageLayer, Border shadeLayer, SettingsData settings)
     {
-        imageLayer.Background = BuildBackgroundBrush(settings);
+        Apply(imageLayer, shadeLayer, settings, out _);
+    }
+
+    /// <summary>
+    /// 同上，带 out 顶部过渡色（todo 18）：MainWidget 用它取得自己 settings 的顶部色
+    /// （三窗口共用静态 Apply，静态缓存会被其他窗口覆盖，故经 out 参数交付）；
+    /// SummaryWindow/SettingsWindow 用三参重载忽略该值。
+    /// </summary>
+    public static void Apply(Border imageLayer, Border shadeLayer, SettingsData settings, out SolidColorBrush? topColor)
+    {
+        imageLayer.Background = BuildBackgroundBrush(settings, out topColor);
+        TopColorBrush = topColor;
         // 底层不透明度 = 卡片不透明度（滑块语义）：50% → 底图/渐变以半透明透出桌面。
         imageLayer.Opacity = Math.Clamp(settings.CardOpacity, 0.50, 0.95);
         shadeLayer.Background = new SolidColorBrush(Colors.Black);
@@ -57,17 +77,93 @@ public static class CardBackground
         shadeLayer.Opacity = 0;
     }
 
-    /// <summary>底层刷：背景图片（裁剪+填充）→ 任何失败回退主题渐变。</summary>
-    private static Brush BuildBackgroundBrush(SettingsData settings)
+    /// <summary>底层刷：背景图片（裁剪+填充）→ 任何失败回退主题渐变；out 为对应顶部过渡色。</summary>
+    private static Brush BuildBackgroundBrush(SettingsData settings, out SolidColorBrush? topColor)
     {
         if (!string.IsNullOrWhiteSpace(settings.BackgroundImagePath)
             && TryLoadImage(settings.BackgroundImagePath) is { } bitmap)
         {
+            topColor = ExtractTopColor(bitmap, settings);
             return BuildImageBrush(bitmap, settings);
         }
+        topColor = null;
         // 主题渐变兜底：FindResource 在窗口解析时已取到当前主题（深/浅）变体。
         return Application.Current.Resources["CardGradientBrush"] as Brush
                ?? new SolidColorBrush(Color.FromArgb(0xD6, 0x21, 0x2B, 0x36));
+    }
+
+    /// <summary>
+    /// 提取图片顶部区域的单一过渡色（todo 18 收起态背景）：取裁剪区顶边向下约 4% 高度、
+    /// 多行像素平均（非单像素——单行可能落在边缘/噪点），返回冻结的 SolidColorBrush。
+    /// 基于裁剪区顶边提取（与 BuildImageBrush 同源解析）：展开态卡片顶缘显示的就是裁剪区
+    /// 顶部，收起态单色与该处衔接视觉才连续（"滑出/滑入"）。任何失败（空图/越界/非 Bgra32
+    /// 可转换格式/CopyPixels 异常）返回 null——调用方回退渐变，绝不崩溃。
+    /// </summary>
+    private static SolidColorBrush? ExtractTopColor(BitmapImage bitmap, SettingsData settings)
+    {
+        try
+        {
+            int pw = bitmap.PixelWidth;
+            int ph = bitmap.PixelHeight;
+            if (pw <= 0 || ph <= 0)
+            {
+                return null;
+            }
+            // 与 BuildImageBrush 同源的裁剪矩形，并与全图取交集钳制（防手改 settings.json 越界）。
+            var crop = new Rect(0, 0, 1, 1);
+            if (SettingsData.TryParseCrop(settings.BackgroundCrop, out double cx, out double cy, out double cw, out double ch))
+            {
+                crop = new Rect(cx, cy, cw, ch);
+            }
+            crop.Intersect(new Rect(0, 0, 1, 1));
+            if (crop.IsEmpty)
+            {
+                return null;
+            }
+            int x0 = Math.Clamp((int)Math.Floor(crop.X * pw), 0, pw - 1);
+            int x1 = Math.Clamp((int)Math.Ceiling((crop.X + crop.Width) * pw), x0 + 1, pw);
+            int y0 = Math.Clamp((int)Math.Floor(crop.Y * ph), 0, ph - 1);
+            int y1 = Math.Clamp((int)Math.Ceiling((crop.Y + crop.Height) * ph), y0 + 1, ph);
+            // 顶部约 4% 高度（至少 1 行）——多行平均抗噪。
+            int rows = Math.Max(1, (int)Math.Round((y1 - y0) * 0.04));
+            rows = Math.Min(rows, y1 - y0);
+            if (rows <= 0)
+            {
+                return null;
+            }
+            // 统一转 Bgra32：索引/灰度等格式的 CopyPixels 字节序不可信，先归一化。
+            var converted = new FormatConvertedBitmap(bitmap, PixelFormats.Bgra32, null, 0);
+            converted.Freeze();
+            const int bpp = 4;   // Bgra32 = 每像素 4 字节（B,G,R,A 字节序）
+            int stride = pw * bpp;
+            var buffer = new byte[stride * rows];
+            converted.CopyPixels(new Int32Rect(0, y0, pw, rows), buffer, stride, 0);
+
+            long r = 0, g = 0, b = 0, n = 0;
+            for (int y = 0; y < rows; y++)
+            {
+                int line = y * stride;
+                for (int x = x0; x < x1; x++)
+                {
+                    int i = line + x * bpp;
+                    b += buffer[i];
+                    g += buffer[i + 1];
+                    r += buffer[i + 2];
+                    n++;
+                }
+            }
+            if (n == 0)
+            {
+                return null;
+            }
+            var brush = new SolidColorBrush(Color.FromRgb((byte)(r / n), (byte)(g / n), (byte)(b / n)));
+            brush.Freeze();
+            return brush;
+        }
+        catch (Exception)
+        {
+            return null;
+        }
     }
 
     /// <summary>
