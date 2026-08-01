@@ -60,6 +60,20 @@ Windows 桌面便签小工具（吸附桌面、回车即存、托盘常驻、周
   - 脚本自带 DPI 前置（PER_MONITOR_AWARE_V2，失败回退并校验 100% 缩放），全程物理像素单一坐标空间。
 - 注意：`.ps1` 脚本须保持 ASCII 编码（PowerShell 5.1 按 ANSI 解析无 BOM 文件），注释用英文。
 
+## 版本管理
+
+- **单一版本来源**：`WorkLog\WorkLog.csproj` 的 `<Version>`（SemVer `主.次.修订`）。
+  `<AssemblyVersion>`、`<FileVersion>`、`<InformationalVersion>` 显式写出并手工同步为派生值
+  （.NET 默认由 Version 派生，显式声明以明确约定，为 GitHub Release 打基础）。
+- **SemVer 语义**：主版本 = 破坏性变更/重大重构；次版本 = 新功能；修订 = 修复/小改。
+- **升级版本流程**：
+  1. 改 csproj 的 `Version` / `AssemblyVersion` / `FileVersion` / `InformationalVersion`（四者同步）；
+  2. `dotnet build WorkLog.sln -c Release` 验证 0 警告；
+  3. `git tag -a vX.Y.Z -m "<说明>"`（annotated tag，指向当前 HEAD）；
+  4. `git push --tags`（将来 GitHub Release 触发）。
+- **git tag 约定**：`v{Version}`（如 `v0.1.0`），必须 annotated（`-a`）。
+- **当前版本**：`0.1.0`（tag `v0.1.0`）。
+
 ## Git
 
 - 独立仓库（本目录），每 todo 一个提交；`bin/`、`obj/`、`.vs/` 绝不入库（`.gitignore` 已配置）。
