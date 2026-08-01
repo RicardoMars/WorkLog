@@ -21,17 +21,34 @@ namespace WorkLog.Views;
 /// <summary>
 /// 便签卡片窗口：透明无边框圆角半透明卡片 + 200ms 淡入淡出 + 桌面吸附
 /// （HWND_BOTTOM 钉底、WS_EX_TOOLWINDOW、焦点守卫定时器、拖动记忆、显示器变更钳制）
-/// + 今日记录视图（回车即存、今日列表、空态提示、内联删除确认、统计行与汇总按钮）。
+/// + 今日记录视图（回车即存、今日列表、空态提示、内联删除确认、统计行与汇总按钮）
+/// + 悬停展开/收起（todo 11：平时仅顶部细标题条，移入立即展开 150ms，移出 0.8s 延时收起，
+/// 键盘焦点在窗口内（正在输入）时不收起）。
 /// </summary>
 public partial class MainWidget : Window
 {
+    // ---- 悬停展开/收起常量（todo 11）----
+    /// <summary>收起态标题：仅显示细标题条文案（展开态才显示完整标题）。</summary>
+    private const string CollapsedTitle = "📋 工作日志";
+    /// <summary>展开/收起高度动画时长（ms）。</summary>
+    private const double ExpandAnimMilliseconds = 150;
+    /// <summary>鼠标移出后到收起的延时（ms）。</summary>
+    private const double CollapseDelayMilliseconds = 800;
+
     private readonly SettingsService _settingsService = new();
     private readonly SettingsData _settings;
     private readonly DispatcherTimer _repinTimer;
     private readonly DispatcherTimer _desktopHealthTimer;
+    private readonly DispatcherTimer _collapseTimer;
     private readonly EntryStore _store = new();
     private DateTime _lastInteractionAt;
     private bool _allowDirectClose;
+
+    // ---- 展开/收起双状态（todo 11）----
+    private double _expandedHeight;      // 展开态窗口高度（内容自然高，RefreshAll/OnLoaded 后缓存）
+    private double _collapsedHeight;     // 收起态窗口高度（标题行 + 上下 32px 投影空间）
+    private bool _isExpanded;            // 当前是否展开（收起动画 Completed 后内容区才折叠）
+    private string _fullTitle = CollapsedTitle;   // 展开态完整标题（📋 工作日志 · M月d日 周X · N 条）
 
     /// <summary>
     /// SummaryWindow 共享单例（托盘与便签共用同一窗口实例）：由 MainWidget.OpenSummary 与
@@ -76,6 +93,11 @@ public partial class MainWidget : Window
         _desktopHealthTimer.Tick += (_, _) => OnDesktopHealthTick();
         _desktopHealthTimer.Start();
 
+        // 悬停收起延时定时器（todo 11）：鼠标移出后 0.8s 才收起；触发时再次检查
+        // 焦点守卫（正在输入绝不收起），见 OnCollapseTimerTick。
+        _collapseTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(CollapseDelayMilliseconds) };
+        _collapseTimer.Tick += (_, _) => OnCollapseTimerTick();
+
         // 用户交互时间戳：任何键盘/鼠标输入都会刷新它。健康定时器据此判断
         // "用户正在使用便签"——比 IsActive/IsKeyboardFocusWithin 可靠（远程
         // 会话里这两个信号可能永久卡在 true，导致重钉永远不执行）。
@@ -99,7 +121,8 @@ public partial class MainWidget : Window
 
     private void OnLoaded(object sender, RoutedEventArgs e)
     {
-        RefreshAll();   // 先刷新数据再淡入：首屏即真实条数/标题，而非 XAML 默认值
+        RefreshAll();   // 先刷新数据再淡入：首屏即真实条数/标题（收起态短标题）
+        CacheHeights(); // 双状态高度缓存（展开自然高 + 收起细条高），窗口停靠收起态
         FadeIn();
     }
 
@@ -151,11 +174,155 @@ public partial class MainWidget : Window
         BeginAnimation(OpacityProperty, anim);
     }
 
-    /// <summary>聚焦输入框（todo 9 热键/单实例唤起的收尾动作）：键盘焦点落到 InputBox。</summary>
+    /// <summary>聚焦输入框（todo 9 热键/单实例唤起的收尾动作）：键盘焦点落到 InputBox。
+    /// 用户主动唤起 = 要完整卡片，先强制展开（todo 11）。</summary>
     public void FocusInput()
     {
+        RequestExpand();   // 用户主动唤起 → 强制展开完整卡片
         InputBox.Focus();
         Keyboard.Focus(InputBox);
+    }
+
+    // ---------------- 悬停展开/收起（todo 11） ----------------
+    // 双状态固定高度 + Height DoubleAnimation：SizeToContent=Height 与高度动画冲突，
+    // 故窗口为 Manual，展开/收起高度分别在 OnLoaded/RefreshAll 后以"临时 SizeToContent=Height
+    // 测 ActualHeight"方式缓存；收起动画 Completed 后才折叠内容区（动画期间内容保持可见，
+    // 避免压缩变形/闪烁）；键盘焦点在窗口内（正在输入）时绝不收起。
+
+    /// <summary>鼠标移入窗口 → 立即展开（取消待收起的延时）。</summary>
+    private void OnWindowMouseEnter(object sender, MouseEventArgs e)
+    {
+        RequestExpand();
+    }
+
+    /// <summary>鼠标移出窗口 → 武装 0.8s 收起定时器（焦点守卫：正在输入不武装）。
+    /// 守卫只看输入框：窗口因启动/唤起被激活而持有键盘焦点（焦点在窗口根/ScrollViewer）
+    /// 不算"正在输入"，鼠标移出照常收起。</summary>
+    private void OnWindowMouseLeave(object sender, MouseEventArgs e)
+    {
+        // 启动前检查：正在输入（键盘焦点在输入框内）时，即使鼠标移出也不启动收起。
+        if (InputBox.IsKeyboardFocusWithin)
+        {
+            _collapseTimer.Stop();
+            return;
+        }
+        _collapseTimer.Stop();
+        _collapseTimer.Start();
+    }
+
+    /// <summary>0.8s 延时到 → 再查一次焦点守卫后收起（期间鼠标移回则已被取消）。</summary>
+    private void OnCollapseTimerTick()
+    {
+        _collapseTimer.Stop();
+        // 触发时再检查一次：延时期间用户可能已把键盘焦点切回输入框（如键盘导航）。
+        if (InputBox.IsKeyboardFocusWithin || !IsVisible)
+        {
+            return;
+        }
+        Collapse();
+    }
+
+    /// <summary>用户主动唤起（热键/单实例，经 FocusInput）→ 取消待收起并强制展开。</summary>
+    private void RequestExpand()
+    {
+        _collapseTimer.Stop();
+        Expand();
+    }
+
+    /// <summary>展开：内容区先恢复可见，再动画高度到展开自然高（150ms 快速）。</summary>
+    private void Expand()
+    {
+        if (!IsLoaded || _isExpanded)
+        {
+            return;
+        }
+        _isExpanded = true;
+        SetContentVisibility(true);
+        TitleText.Text = _fullTitle;
+        if (_expandedHeight <= 0)
+        {
+            CacheExpandedHeight();
+        }
+        var anim = new DoubleAnimation(_expandedHeight, TimeSpan.FromMilliseconds(ExpandAnimMilliseconds))
+        {
+            EasingFunction = new QuadraticEase { EasingMode = EasingMode.EaseOut },
+        };
+        BeginAnimation(HeightProperty, anim);
+    }
+
+    /// <summary>
+    /// 收起：动画高度到细标题条高；Completed 后才把内容区折叠（否则动画中内容被压缩变形）。
+    /// 动画期间鼠标移回（Expand 重开）时动画被替换、Completed 不触发，内容保持可见。
+    /// </summary>
+    private void Collapse()
+    {
+        if (!_isExpanded)
+        {
+            return;
+        }
+        _isExpanded = false;
+        var anim = new DoubleAnimation(_collapsedHeight, TimeSpan.FromMilliseconds(ExpandAnimMilliseconds))
+        {
+            EasingFunction = new QuadraticEase { EasingMode = EasingMode.EaseIn },
+        };
+        anim.Completed += (_, _) =>
+        {
+            if (!_isExpanded)
+            {
+                SetContentVisibility(false);
+                TitleText.Text = CollapsedTitle;
+            }
+        };
+        BeginAnimation(HeightProperty, anim);
+    }
+
+    /// <summary>内容区（列表/统计/输入框/按钮行）显隐；标题行始终保留（收起态拖动区）。</summary>
+    private void SetContentVisibility(bool visible)
+    {
+        var v = visible ? Visibility.Visible : Visibility.Collapsed;
+        ContentZone.Visibility = v;
+        StatsText.Visibility = v;
+        InputBox.Visibility = v;
+        ButtonsRow.Visibility = v;
+    }
+
+    /// <summary>
+    /// 双状态高度缓存（OnLoaded 后调用）：临时 SizeToContent=Height 分别测内容自然高
+    /// （展开态）与仅标题行高（收起态），再恢复 Manual 并停靠收起态。
+    /// </summary>
+    private void CacheHeights()
+    {
+        SetContentVisibility(true);
+        SizeToContent = SizeToContent.Height;
+        UpdateLayout();
+        _expandedHeight = ActualHeight;
+
+        SetContentVisibility(false);
+        UpdateLayout();
+        _collapsedHeight = ActualHeight;
+
+        SizeToContent = SizeToContent.Manual;
+        Height = _collapsedHeight;
+        _isExpanded = false;
+        TitleText.Text = CollapsedTitle;
+    }
+
+    /// <summary>
+    /// 刷新展开高度缓存（内容变化后）：重新测自然高并直接应用（窗口已展开，无跳变）；
+    /// 先停掉进行中的高度动画，避免动画值与新测量值互相覆盖。
+    /// </summary>
+    private void CacheExpandedHeight()
+    {
+        if (!IsLoaded || !IsVisible || !_isExpanded)
+        {
+            return;
+        }
+        BeginAnimation(HeightProperty, null);
+        SizeToContent = SizeToContent.Height;
+        UpdateLayout();
+        _expandedHeight = ActualHeight;
+        SizeToContent = SizeToContent.Manual;
+        Height = _expandedHeight;
     }
 
     // ---------------- 今日记录视图（todo 6） ----------------
@@ -208,10 +375,18 @@ public partial class MainWidget : Window
         var now = DateTime.Now;
         var week = WeekRange.Get(now);
         var month = MonthRange.Get(now);
-        TitleText.Text = $"📋 工作日志 · {now:M月d日} 周{WeekdayCn(now)} · {today.Count} 条";
+        // 完整标题只在展开态显示；收起态保持短标题（todo 11）。
+        _fullTitle = $"📋 工作日志 · {now:M月d日} 周{WeekdayCn(now)} · {today.Count} 条";
+        TitleText.Text = _isExpanded ? _fullTitle : CollapsedTitle;
         StatsTodayRun.Text = $"今日 {today.Count} 条";
         StatsWeekRun.Text = $"本周 {_store.CountRange(week.Start, week.End)} 条";
         StatsMonthRun.Text = $"本月 {_store.CountRange(month.Start, month.End)} 条";
+
+        // 内容变化（新增/删除）后重测展开高度并应用（仅展开态：收起态无内容变化入口）。
+        if (_isExpanded)
+        {
+            CacheExpandedHeight();
+        }
     }
 
     private static string WeekdayCn(DateTime d) => "日一二三四五六日"[(int)d.DayOfWeek].ToString();
@@ -466,6 +641,7 @@ public partial class MainWidget : Window
     {
         _repinTimer.Stop();
         _desktopHealthTimer.Stop();
+        _collapseTimer.Stop();
         SystemEvents.DisplaySettingsChanged -= OnDisplaySettingsChanged;
         base.OnClosed(e);
     }

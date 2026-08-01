@@ -3,7 +3,7 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         Title="工作日志"
         Width="340"
-        SizeToContent="Height"
+        SizeToContent="Manual"
         MaxHeight="504"
         WindowStyle="None"
         AllowsTransparency="True"
@@ -14,7 +14,9 @@
         WindowStartupLocation="Manual"
         AutomationProperties.AutomationId="MainWidget"
         Loaded="OnLoaded"
-        SourceInitialized="OnSourceInitialized">
+        SourceInitialized="OnSourceInitialized"
+        MouseEnter="OnWindowMouseEnter"
+        MouseLeave="OnWindowMouseLeave">
     <Window.Resources>
         <!-- 今日条目行模板：时间 + 内容 + 悬停 ×（× 常驻可视树，仅透明度由 hover 控制——
              自动化可 uia -Invoke AutomationId:BtnDelete 直接触发，无需真实悬停）；
@@ -150,7 +152,8 @@
                              Margin="0,10,0,0"
                              KeyDown="OnInputKeyDown" />
                     <!-- 按钮行：本周汇总 / 本月汇总（todo 7 接线，占位防崩） -->
-                    <StackPanel Orientation="Horizontal"
+                    <StackPanel x:Name="ButtonsRow"
+                                Orientation="Horizontal"
                                 HorizontalAlignment="Right"
                                 Margin="0,10,0,0">
                         <Button Content="本周汇总"
