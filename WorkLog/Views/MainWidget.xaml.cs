@@ -237,6 +237,7 @@ public partial class MainWidget : Window
             return;
         }
         _isExpanded = true;
+        HideScrollBarsForAnimation();   // 动画期间不弹滚动条（todo 11 follow-up）
         SetContentVisibility(true);
         TitleText.Text = _fullTitle;
         if (_expandedHeight <= 0)
@@ -246,6 +247,14 @@ public partial class MainWidget : Window
         var anim = new DoubleAnimation(_expandedHeight, TimeSpan.FromMilliseconds(ExpandAnimMilliseconds))
         {
             EasingFunction = new QuadraticEase { EasingMode = EasingMode.EaseOut },
+        };
+        anim.Completed += (_, _) =>
+        {
+            // 展开动画完成（未被收起打断）→ 恢复 Auto：外层仅超高时出条，内部列表滚动提示回归。
+            if (_isExpanded)
+            {
+                RestoreScrollBars();
+            }
         };
         BeginAnimation(HeightProperty, anim);
     }
@@ -261,6 +270,7 @@ public partial class MainWidget : Window
             return;
         }
         _isExpanded = false;
+        HideScrollBarsForAnimation();   // 收起动画期间内容区尚未折叠，列表也会弹滚动条（todo 11 follow-up）
         var anim = new DoubleAnimation(_collapsedHeight, TimeSpan.FromMilliseconds(ExpandAnimMilliseconds))
         {
             EasingFunction = new QuadraticEase { EasingMode = EasingMode.EaseIn },
@@ -274,6 +284,24 @@ public partial class MainWidget : Window
             }
         };
         BeginAnimation(HeightProperty, anim);
+    }
+
+    /// <summary>
+    /// 展开/收起动画期间隐藏所有滚动条（外层 CardScroll + 内部 ListScroll）：动画中途窗口
+    /// 高度小于内容自然高时 Auto 会弹出原生滚动条、动画结束才消失（todo 11 follow-up 缺陷）。
+    /// Hidden 下滚轮仍可滚动（ScrollViewer 仅隐藏条，不禁止滚动）。
+    /// </summary>
+    private void HideScrollBarsForAnimation()
+    {
+        CardScroll.VerticalScrollBarVisibility = ScrollBarVisibility.Hidden;
+        ListScroll.VerticalScrollBarVisibility = ScrollBarVisibility.Hidden;
+    }
+
+    /// <summary>展开动画完成后恢复 Auto：外层仅内容超高时出条，内部今日列表滚动提示回归。</summary>
+    private void RestoreScrollBars()
+    {
+        CardScroll.VerticalScrollBarVisibility = ScrollBarVisibility.Auto;
+        ListScroll.VerticalScrollBarVisibility = ScrollBarVisibility.Auto;
     }
 
     /// <summary>内容区（列表/统计/输入框/按钮行）显隐；标题行始终保留（收起态拖动区）。</summary>

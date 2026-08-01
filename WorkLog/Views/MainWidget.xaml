@@ -88,7 +88,8 @@
                 BorderBrush="{StaticResource CardBorderBrush}"
                 BorderThickness="1"
                 Effect="{StaticResource CardShadowEffect}">
-            <ScrollViewer MaxHeight="440"
+            <ScrollViewer x:Name="CardScroll"
+                          MaxHeight="440"
                           VerticalScrollBarVisibility="Auto"
                           HorizontalScrollBarVisibility="Disabled">
                 <StackPanel Margin="18,16,18,16">
