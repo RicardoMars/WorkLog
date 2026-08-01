@@ -19,20 +19,22 @@ using SaveFileDialog = Microsoft.Win32.SaveFileDialog;
 namespace WorkLog.Views;
 
 /// <summary>
-/// 汇总窗口（todo 7）：本周/本月 Tab + 按日分组 + 统计行 + 导出 Markdown。
+/// 汇总窗口（todo 7 + todo 14）：本周/本月/按日期 Tab + 按日分组 + 统计行 + 导出 Markdown。
 /// 复用 MainWidget 样式常量（圆角卡片、半透明渐变、投影、200ms 淡入）；
-/// 数据来自 EntryStore.GetEntries(WeekRange/MonthRange)，分组口径与
+/// 数据来自 EntryStore.GetEntries(WeekRange/MonthRange/单日闭区间)，分组口径与
 /// MarkdownReport.BuildMarkdown 同源（组头 `M月d日（周X）· n 条`、条目 `HH:mm 内容`）。
 /// 公开契约（todo 6 OpenSummary 反射接线）：无参构造 + public string SelectedTab
-/// （"week"/"month"）；单例复用与 Owner 由 MainWidget 管理。
+/// （"week"/"month"/"date"；单例复用与 Owner 由 MainWidget 管理）。
 /// </summary>
 public partial class SummaryWindow : Window
 {
     private const string TabWeek = "week";
     private const string TabMonth = "month";
+    private const string TabDate = "date";
 
     private readonly EntryStore _store = new();
     private string _selectedTab = TabWeek;
+    private DateTime _selectedDate = DateTime.Today;
     private List<Entry> _weekEntries = new();
     private List<Entry> _monthEntries = new();
     private DispatcherTimer? _toastTimer;
@@ -43,7 +45,7 @@ public partial class SummaryWindow : Window
     }
 
     /// <summary>
-    /// 契约：MainWidget.OpenSummary 经反射设置（"week"/"month"）。
+    /// 契约：MainWidget.OpenSummary 经反射设置（"week"/"month"/"date"，未识别值回退 "week"）。
     /// 设置即切换 Tab 并刷新数据（同 Tab 重复设置也刷新，保证数据新鲜）。
     /// </summary>
     public string SelectedTab
@@ -51,14 +53,19 @@ public partial class SummaryWindow : Window
         get => _selectedTab;
         set
         {
-            var tab = value == TabMonth ? TabMonth : TabWeek;
+            var tab = value switch
+            {
+                TabMonth => TabMonth,
+                TabDate => TabDate,
+                _ => TabWeek,
+            };
             if (_selectedTab != tab)
             {
                 _selectedTab = tab;
                 if (MainTabs is not null)
                 {
-                    // 触发 SelectionChanged → 刷新对应 Tab
-                    MainTabs.SelectedIndex = tab == TabMonth ? 1 : 0;
+                    // 触发 SelectionChanged → 刷新对应 Tab（Week=0/Month=1/Date=2）
+                    MainTabs.SelectedIndex = tab == TabMonth ? 1 : tab == TabDate ? 2 : 0;
                 }
             }
             else if (MainTabs is not null)
@@ -74,6 +81,10 @@ public partial class SummaryWindow : Window
         if (_selectedTab == TabMonth && MainTabs.SelectedIndex != 1)
         {
             MainTabs.SelectedIndex = 1;
+        }
+        else if (_selectedTab == TabDate && MainTabs.SelectedIndex != 2)
+        {
+            MainTabs.SelectedIndex = 2;
         }
         RefreshCurrent();
         FadeIn();
@@ -109,19 +120,28 @@ public partial class SummaryWindow : Window
 
     private void OnTabSelectionChanged(object sender, SelectionChangedEventArgs e)
     {
-        _selectedTab = MainTabs.SelectedIndex == 1 ? TabMonth : TabWeek;
+        _selectedTab = MainTabs.SelectedIndex switch
+        {
+            1 => TabMonth,
+            2 => TabDate,
+            _ => TabWeek,
+        };
         RefreshCurrent();
     }
 
     private void RefreshCurrent()
     {
-        if (_selectedTab == TabMonth)
+        switch (_selectedTab)
         {
-            RefreshMonth();
-        }
-        else
-        {
-            RefreshWeek();
+            case TabMonth:
+                RefreshMonth();
+                break;
+            case TabDate:
+                RefreshDate();
+                break;
+            default:
+                RefreshWeek();
+                break;
         }
     }
 
@@ -143,6 +163,43 @@ public partial class SummaryWindow : Window
         MonthStatsText.Text = $"共 {_monthEntries.Count} 条";
         TitleText.Text = "📊 本月汇总";
         BuildGroupList(MonthGroupList, _monthEntries);
+    }
+
+    // ---------------- 按日期浏览（todo 14） ----------------
+
+    private void OnDatePrevClick(object sender, RoutedEventArgs e)
+    {
+        _selectedDate = _selectedDate.AddDays(-1);
+        RefreshDate();
+    }
+
+    private void OnDateNextClick(object sender, RoutedEventArgs e)
+    {
+        // 后一天：到"今天"为止不可越过（按钮在今天就已禁用，双保险）。
+        if (_selectedDate < DateTime.Today)
+        {
+            _selectedDate = _selectedDate.AddDays(1);
+            RefreshDate();
+        }
+    }
+
+    /// <summary>
+    /// 刷新"按日期"Tab：所选日期 00:00:00 ~ 23:59:59.999 闭区间条目
+    /// （与本周/本月同源口径，单日一个分组头）+ 统计行 + 空态 + 日期导航文本。
+    /// </summary>
+    private void RefreshDate()
+    {
+        var dayStart = _selectedDate.Date;
+        var dayEnd = dayStart.AddDays(1).AddMilliseconds(-1);
+        var entries = _store.GetEntries(dayStart, dayEnd);
+
+        DateNavLabel.Text = $"{_selectedDate.Month}月{_selectedDate.Day}日 周{WeekdayCn(_selectedDate.DayOfWeek)}";
+        DateStatsText.Text = $"共 {entries.Count} 条";
+        DateNextButton.IsEnabled = _selectedDate < DateTime.Today;
+        DateEmptyHint.Visibility = entries.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+        DateGroupScroll.Visibility = entries.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
+        BuildGroupList(DateGroupList, entries);
+        TitleText.Text = $"📊 {DateNavLabel.Text}";
     }
 
     /// <summary>

@@ -147,6 +147,70 @@
                                 </ScrollViewer>
                             </Grid>
                         </TabItem>
+                        <TabItem Header="按日期"
+                                 AutomationProperties.AutomationId="TabDate"
+                                 Style="{StaticResource SummaryTabItemStyle}">
+                            <Grid Margin="0,8,0,0">
+                                <Grid.RowDefinitions>
+                                    <RowDefinition Height="Auto" />
+                                    <RowDefinition Height="Auto" />
+                                    <RowDefinition Height="*" />
+                                </Grid.RowDefinitions>
+                                <!-- 日期导航区：◀ 前一天 / ▶ 后一天（到今天为止）/ 中间日期文本 -->
+                                <Grid Grid.Row="0">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <Button x:Name="DatePrevButton"
+                                            Grid.Column="0"
+                                            Content="◀"
+                                            FontSize="13"
+                                            Padding="10,2"
+                                            AutomationProperties.AutomationId="BtnDatePrev"
+                                            Click="OnDatePrevClick" />
+                                    <TextBlock x:Name="DateNavLabel"
+                                               Grid.Column="1"
+                                               HorizontalAlignment="Center"
+                                               VerticalAlignment="Center"
+                                               FontWeight="SemiBold"
+                                               AutomationProperties.AutomationId="DateNavLabel" />
+                                    <Button x:Name="DateNextButton"
+                                            Grid.Column="2"
+                                            Content="▶"
+                                            FontSize="13"
+                                            Padding="10,2"
+                                            AutomationProperties.AutomationId="BtnDateNext"
+                                            Click="OnDateNextClick" />
+                                </Grid>
+                                <!-- 该日统计行 -->
+                                <TextBlock x:Name="DateStatsText"
+                                           Grid.Row="1"
+                                           Margin="0,4,0,0"
+                                           AutomationProperties.AutomationId="DateStatsText"
+                                           Foreground="{StaticResource TextSecondaryBrush}"
+                                           FontSize="{StaticResource FontSizeSmall}" />
+                                <!-- 空态：该天无记录 -->
+                                <TextBlock x:Name="DateEmptyHint"
+                                           Grid.Row="2"
+                                           Margin="0,14,0,0"
+                                           HorizontalAlignment="Center"
+                                           Text="该天没有记录"
+                                           AutomationProperties.AutomationId="DateEmptyHint"
+                                           Foreground="{StaticResource TextSecondaryBrush}"
+                                           Visibility="Collapsed" />
+                                <!-- 该日条目列表（与本周/本月同源分组口径） -->
+                                <ScrollViewer x:Name="DateGroupScroll"
+                                              Grid.Row="2"
+                                              MaxHeight="320"
+                                              Margin="0,2,0,0"
+                                              VerticalScrollBarVisibility="Auto"
+                                              HorizontalScrollBarVisibility="Disabled">
+                                    <StackPanel x:Name="DateGroupList" />
+                                </ScrollViewer>
+                            </Grid>
+                        </TabItem>
                     </local:InvokableTabControl>
                     <!-- 导出 Markdown：SaveFileDialog（Filter Markdown 文件|*.md） -->
                     <Button x:Name="ExportButton"
