@@ -104,6 +104,14 @@ public partial class SummaryWindow : Window
 
     private void OnSourceInitialized(object? sender, EventArgs e)
     {
+        // 级联偏移（todo 16）：打开位置 = Owner + Step*_active，不再与设置窗口完全重叠
+        // （WindowStartupLocation 已改 Manual；OnClosed 配 Release 递减计数）。
+        if (Owner is not null)
+        {
+            var (x, y) = WindowCascade.Next(Owner, Width, Height);
+            Left = x;
+            Top = y;
+        }
         // 丙烯酸 best-effort（与 MainWidget 同路径）：生效时以深色 tint 替换渐变背景。
         var hwnd = new WindowInteropHelper(this).Handle;
         bool acrylic = Dwm.TryEnableAcrylic(hwnd);
@@ -113,8 +121,15 @@ public partial class SummaryWindow : Window
         }
         AutomationProperties.SetHelpText(this, acrylic ? "acrylic:1" : "acrylic:0");
 
-        // Owner 居中后钳回工作区（Owner 在屏幕角落时防止窗口溢出屏外）。
+        // 级联位置已钳制进工作区；此兜底保证任何情况下窗口完整在屏内。
         ClampToWorkArea();
+    }
+
+    /// <summary>关闭即递减级联计数（todo 16）：重开窗口时回到可用偏移。</summary>
+    protected override void OnClosed(EventArgs e)
+    {
+        WindowCascade.Release();
+        base.OnClosed(e);
     }
 
     private void OnPreviewKeyDown(object sender, KeyEventArgs e)

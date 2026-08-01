@@ -115,6 +115,81 @@
             </Setter>
         </Style>
 
+        <!-- ==================== ScrollBar (global custom, todo 16) ====================
+             隐式样式：作用于所有 ScrollViewer（设置/汇总/便签）——细窄 8px、深色半透明
+             轨道（#1AFFFFFF）、圆角半透明白拇指（#4DFFFFFF，hover #8CFFFFFF），无原生
+             Aero2 蓝灰。模板只留 Track + Thumb（Line 上/下箭头按钮整体省略=隐藏；
+             Page 点击区域保留透明 RepeatButton，点击轨道仍可翻页）。垂直 Track
+             IsDirectionReversed=True，水平由 Orientation 触发器翻转为 False；
+             Track.Orientation 显式 TemplateBinding（ScrollBar.OnApplyTemplate 也会
+             设置同一值，双保险无冲突）。仅影响视觉样式，与 Task 11 的
+             HideScrollBarsForAnimation/RestoreScrollBars（只切 Visibility）正交。 -->
+        <Style TargetType="ScrollBar">
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="Width" Value="8" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="ScrollBar">
+                        <Grid Background="#1AFFFFFF">
+                            <Track x:Name="PART_Track"
+                                   Orientation="{TemplateBinding Orientation}"
+                                   IsDirectionReversed="True">
+                                <Track.DecreaseRepeatButton>
+                                    <RepeatButton Command="{x:Static ScrollBar.PageUpCommand}"
+                                                  Focusable="False"
+                                                  OverridesDefaultStyle="True">
+                                        <RepeatButton.Template>
+                                            <ControlTemplate TargetType="RepeatButton">
+                                                <Border Background="Transparent" />
+                                            </ControlTemplate>
+                                        </RepeatButton.Template>
+                                    </RepeatButton>
+                                </Track.DecreaseRepeatButton>
+                                <Track.IncreaseRepeatButton>
+                                    <RepeatButton Command="{x:Static ScrollBar.PageDownCommand}"
+                                                  Focusable="False"
+                                                  OverridesDefaultStyle="True">
+                                        <RepeatButton.Template>
+                                            <ControlTemplate TargetType="RepeatButton">
+                                                <Border Background="Transparent" />
+                                            </ControlTemplate>
+                                        </RepeatButton.Template>
+                                    </RepeatButton>
+                                </Track.IncreaseRepeatButton>
+                                <Track.Thumb>
+                                    <Thumb>
+                                        <Thumb.Template>
+                                            <ControlTemplate TargetType="Thumb">
+                                                <Border x:Name="ThumbBorder"
+                                                        Background="#4DFFFFFF"
+                                                        CornerRadius="4" />
+                                                <ControlTemplate.Triggers>
+                                                    <Trigger Property="IsMouseOver" Value="True">
+                                                        <Setter TargetName="ThumbBorder" Property="Background" Value="#8CFFFFFF" />
+                                                    </Trigger>
+                                                </ControlTemplate.Triggers>
+                                            </ControlTemplate>
+                                        </Thumb.Template>
+                                    </Thumb>
+                                </Track.Thumb>
+                            </Track>
+                        </Grid>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="Orientation" Value="Horizontal">
+                                <Setter TargetName="PART_Track" Property="IsDirectionReversed" Value="False" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+            <Style.Triggers>
+                <Trigger Property="Orientation" Value="Horizontal">
+                    <Setter Property="Width" Value="Auto" />
+                    <Setter Property="Height" Value="8" />
+                </Trigger>
+            </Style.Triggers>
+        </Style>
+
         <!-- ==================== Button (no native chrome) ==================== -->
         <Style TargetType="Button">
             <Setter Property="FontFamily" Value="{StaticResource AppFontFamily}" />

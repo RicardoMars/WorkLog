@@ -82,6 +82,14 @@ public partial class SettingsWindow : Window
 
     private void OnSourceInitialized(object? sender, EventArgs e)
     {
+        // 级联偏移（todo 16）：打开位置 = Owner + Step*_active，不再与汇总窗口完全重叠
+        // （WindowStartupLocation 已改 Manual；OnClosed 配 Release 递减计数）。
+        if (Owner is not null)
+        {
+            var (x, y) = WindowCascade.Next(Owner, Width, Height);
+            Left = x;
+            Top = y;
+        }
         // 丙烯酸 best-effort（与 MainWidget/SummaryWindow 同路径）；浅色主题下
         // App.xaml 的 AcrylicTintBrush 已被覆盖为浅色 tint，这里 FindResource 取到的是当前主题值。
         var hwnd = new WindowInteropHelper(this).Handle;
@@ -91,7 +99,16 @@ public partial class SettingsWindow : Window
             CardBorder.Background = (Brush)FindResource("AcrylicTintBrush");
         }
         AutomationProperties.SetHelpText(this, acrylic ? "acrylic:1" : "acrylic:0");
+
+        // 级联位置已钳制进工作区；此兜底保证任何情况下窗口完整在屏内。
         ClampToWorkArea();
+    }
+
+    /// <summary>关闭即递减级联计数（todo 16）：重开窗口时回到可用偏移。</summary>
+    protected override void OnClosed(EventArgs e)
+    {
+        WindowCascade.Release();
+        base.OnClosed(e);
     }
 
     private void OnPreviewKeyDown(object sender, KeyEventArgs e)

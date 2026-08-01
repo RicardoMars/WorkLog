@@ -11,7 +11,7 @@
         Topmost="False"
         ShowInTaskbar="False"
         ResizeMode="NoResize"
-        WindowStartupLocation="CenterOwner"
+        WindowStartupLocation="Manual"
         AutomationProperties.AutomationId="SettingsWindow"
         Loaded="OnLoaded"
         SourceInitialized="OnSourceInitialized"

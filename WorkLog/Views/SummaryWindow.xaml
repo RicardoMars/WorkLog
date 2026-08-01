@@ -12,7 +12,7 @@
         Topmost="False"
         ShowInTaskbar="False"
         ResizeMode="NoResize"
-        WindowStartupLocation="CenterOwner"
+        WindowStartupLocation="Manual"
         AutomationProperties.AutomationId="SummaryWindow"
         Loaded="OnLoaded"
         SourceInitialized="OnSourceInitialized"
