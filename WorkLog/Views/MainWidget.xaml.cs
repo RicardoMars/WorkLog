@@ -9,6 +9,7 @@ using System.Windows.Media;
 using System.Windows.Media.Animation;
 using System.Windows.Threading;
 using Microsoft.Win32;
+using WorkLog.Models;
 using WorkLog.Services;
 // WPF + WinForms 双启用：隐式 using 带入 System.Windows.Forms，以下类型与 WPF 同名，
 // 按项目约定用 using 别名消歧（禁整体 using System.Windows.Forms;）。
@@ -41,6 +42,10 @@ public partial class MainWidget : Window
     private readonly DispatcherTimer _desktopHealthTimer;
     private readonly DispatcherTimer _collapseTimer;
     private readonly EntryStore _store = new();
+    /// <summary>当前处于"删除？[删除][取消]"确认态的条目 Id 集合（todo 13：删除/取消/列表重建后
+    /// 据此恢复其他行的确认态，避免 RefreshAll 重建容器时全部丢失）。</summary>
+    private readonly HashSet<long> _confirmingIds = new();
+    private bool _restoreRetryScheduled;   // Loaded 优先级兜底重试是否已排队（防无限重试）
     private DateTime _lastInteractionAt;
     private bool _allowDirectClose;
 
@@ -399,6 +404,14 @@ public partial class MainWidget : Window
         var today = _store.GetToday();
         TodayList.ItemsSource = today;
 
+        // 删光全部 → 不可能再有行处于确认态，清空集合（todo 13 边界：无幽灵确认态残留）。
+        if (today.Count == 0)
+        {
+            _confirmingIds.Clear();
+        }
+        // ItemsSource 重建会丢弃所有行容器的内联确认态，这里按 Id 恢复（todo 13）。
+        RestoreConfirmStates();
+
         bool empty = today.Count == 0;
         EmptyHint.Visibility = empty ? Visibility.Visible : Visibility.Collapsed;
         ListScroll.Visibility = empty ? Visibility.Collapsed : Visibility.Visible;
@@ -442,31 +455,35 @@ public partial class MainWidget : Window
         }
     }
 
-    /// <summary>点击 × → 该行内联切换为 删除？[删除][取消]。</summary>
+    /// <summary>点击 × → 该行内联切换为 删除？[删除][取消]，并登记到确认态集合（todo 13）。</summary>
     private void OnDeleteClick(object sender, RoutedEventArgs e)
     {
-        if (sender is Button btn)
+        if (sender is Button { Tag: long id } btn)
         {
+            _confirmingIds.Add(id);
             ShowConfirmRow(btn, confirm: true);
         }
     }
 
-    /// <summary>[删除] → DeleteEntry 并刷新（列表重建，确认态自然复位）。</summary>
+    /// <summary>[删除] → 从确认态集合移除该行后 DeleteEntry 并刷新（列表重建后
+    /// RefreshAll → RestoreConfirmStates 恢复其他行的确认态，todo 13）。</summary>
     private void OnDeleteConfirmClick(object sender, RoutedEventArgs e)
     {
         if (sender is not Button { Tag: long id })
         {
             return;
         }
+        _confirmingIds.Remove(id);
         _store.DeleteEntry(id);
         RefreshAll();
     }
 
-    /// <summary>[取消] → 该行还原为正常态。</summary>
+    /// <summary>[取消] → 该行还原为正常态，并从确认态集合移除（todo 13）。</summary>
     private void OnDeleteCancelClick(object sender, RoutedEventArgs e)
     {
-        if (sender is Button btn)
+        if (sender is Button { Tag: long id } btn)
         {
+            _confirmingIds.Remove(id);
             ShowConfirmRow(btn, confirm: false);
         }
     }
@@ -494,6 +511,65 @@ public partial class MainWidget : Window
         {
             confirmPanel.Visibility = confirm ? Visibility.Visible : Visibility.Collapsed;
         }
+    }
+
+    /// <summary>
+    /// 重建列表后恢复仍在删除确认态的行（todo 13）：ItemsSource 重建会让所有行容器
+    /// 丢失内联确认态，此处按 Id 在 _confirmingIds 中找出仍存在的行并重新 ShowConfirmRow(true)。
+    /// ItemsControl 默认 StackPanel 面板无虚拟化，UpdateLayout 后容器必已生成；仍加一次
+    /// Loaded 优先级兜底重试（防极端时序下容器未就绪），重试仅排队一次避免无限循环。
+    /// </summary>
+    private void RestoreConfirmStates()
+    {
+        if (_confirmingIds.Count == 0)
+        {
+            return;
+        }
+        TodayList.UpdateLayout();
+        bool pending = false;
+        foreach (var entry in TodayList.Items.OfType<Entry>())
+        {
+            if (!_confirmingIds.Contains(entry.Id))
+            {
+                continue;
+            }
+            if (TodayList.ItemContainerGenerator.ContainerFromItem(entry) is not { } container
+                || FindVisualChild<Border>(container) is not { } row
+                || row.FindName("DeleteButton") is not Button btn)
+            {
+                pending = true;   // 容器尚未生成：兜底重试
+                continue;
+            }
+            ShowConfirmRow(btn, confirm: true);
+        }
+        if (pending && !_restoreRetryScheduled)
+        {
+            _restoreRetryScheduled = true;
+            Dispatcher.BeginInvoke(DispatcherPriority.Loaded, () =>
+            {
+                _restoreRetryScheduled = false;
+                RestoreConfirmStates();
+            });
+        }
+    }
+
+    /// <summary>深度优先查找可视子树中第一个 T（容器 → DataTemplate 根 RowRoot Border）。</summary>
+    private static T? FindVisualChild<T>(DependencyObject root) where T : DependencyObject
+    {
+        int count = VisualTreeHelper.GetChildrenCount(root);
+        for (int i = 0; i < count; i++)
+        {
+            var child = VisualTreeHelper.GetChild(root, i);
+            if (child is T match)
+            {
+                return match;
+            }
+            if (FindVisualChild<T>(child) is { } deeper)
+            {
+                return deeper;
+            }
+        }
+        return null;
     }
 
     private static T? FindAncestor<T>(DependencyObject node) where T : DependencyObject
