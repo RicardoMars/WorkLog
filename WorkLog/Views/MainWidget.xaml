@@ -93,15 +93,32 @@
                           VerticalScrollBarVisibility="Auto"
                           HorizontalScrollBarVisibility="Disabled">
                 <StackPanel Margin="18,16,18,16">
-                    <!-- 标题行 = 拖动区：整行宽度都可按下拖动（Transparent 背景扩大命中区）；
-                         文案由代码动态生成（📋 工作日志 · M月d日 周X · N 条）。 -->
-                    <TextBlock x:Name="TitleText"
-                               FontSize="{StaticResource FontSizeTitle}"
-                               FontWeight="SemiBold"
-                               HorizontalAlignment="Stretch"
-                               Background="Transparent"
-                               Cursor="SizeAll"
-                               MouseLeftButtonDown="OnHeaderMouseLeftButtonDown" />
+                    <!-- 标题行 = 左侧标题文本拖动区（整行宽度可拖动，Transparent 背景扩大命中区）
+                         + 右侧锁定按钮（todo 12：锁定时禁止拖动，仅点击按钮切换）：
+                         收起态与展开态都渲染；文案由代码动态生成（📋 工作日志 · M月d日 周X · N 条）。 -->
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <TextBlock x:Name="TitleText"
+                                   Grid.Column="0"
+                                   FontSize="{StaticResource FontSizeTitle}"
+                                   FontWeight="SemiBold"
+                                   HorizontalAlignment="Stretch"
+                                   Background="Transparent"
+                                   Cursor="SizeAll"
+                                   MouseLeftButtonDown="OnHeaderMouseLeftButtonDown" />
+                        <Button x:Name="BtnLock"
+                                Grid.Column="1"
+                                Content="🔓"
+                                FontSize="{StaticResource FontSizeTitle}"
+                                Padding="6,0"
+                                Margin="8,0,0,0"
+                                VerticalAlignment="Center"
+                                AutomationProperties.AutomationId="BtnLock"
+                                Click="OnLockClick" />
+                    </Grid>
                     <!-- 内容区：今日条目列表（滚动）/ 空态提示 -->
                     <Border x:Name="ContentZone"
                             MinHeight="170"

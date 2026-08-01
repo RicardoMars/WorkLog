@@ -63,6 +63,9 @@ public partial class MainWidget : Window
 
         _settings = _settingsService.Load();
 
+        // 锁定按钮初始图标与持久化状态对齐（todo 12：🔓 解锁 / 🔒 锁定）。
+        BtnLock.Content = _settings.WindowLocked ? "🔒" : "🔓";
+
         // 位置：settings 记忆优先（WindowX/WindowY），否则默认停靠主屏工作区右上角。
         if (_settings.WindowX is int savedX && _settings.WindowY is int savedY)
         {
@@ -549,9 +552,32 @@ public partial class MainWidget : Window
         }
     }
 
-    /// <summary>标题行按下左键 → 拖动窗口，松手后记忆位置。</summary>
+    /// <summary>
+    /// 点击锁定按钮 → 切换 WindowLocked 并持久化（todo 12）。锁定只禁止拖动
+    /// （OnHeaderMouseLeftButtonDown 守卫），悬停展开/收起、记录、输入、删除、
+    /// 汇总、托盘、热键均不受影响。
+    /// </summary>
+    private void OnLockClick(object sender, RoutedEventArgs e)
+    {
+        _settings.WindowLocked = !_settings.WindowLocked;
+        BtnLock.Content = _settings.WindowLocked ? "🔒" : "🔓";
+        try
+        {
+            _settingsService.Save(_settings);
+        }
+        catch
+        {
+            // 持久化失败不影响本次会话内的锁定状态（下次启动回退默认解锁）。
+        }
+    }
+
+    /// <summary>标题行按下左键 → 拖动窗口，松手后记忆位置。锁定态完全不启动拖动。</summary>
     private void OnHeaderMouseLeftButtonDown(object sender, MouseButtonEventArgs e)
     {
+        if (_settings.WindowLocked)
+        {
+            return;
+        }
         try
         {
             DragMove();

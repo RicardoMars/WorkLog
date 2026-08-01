@@ -27,6 +27,7 @@ public class SettingsServiceTests
             Assert.True(settings.AutoStart);
             Assert.Null(settings.WindowX);
             Assert.Null(settings.WindowY);
+            Assert.False(settings.WindowLocked);   // todo 12: 默认解锁
             Assert.True(File.Exists(path), "Load must rebuild the settings file when missing");
         }
         finally
@@ -102,6 +103,7 @@ public class SettingsServiceTests
                 WindowX = 120,
                 WindowY = -40,
                 AutoStart = false,
+                WindowLocked = true,
             });
 
             var loaded = service.Load();
@@ -109,6 +111,7 @@ public class SettingsServiceTests
             Assert.Equal(120, loaded.WindowX);
             Assert.Equal(-40, loaded.WindowY);
             Assert.False(loaded.AutoStart);
+            Assert.True(loaded.WindowLocked);
         }
         finally
         {
@@ -175,6 +178,7 @@ public class SettingsServiceTests
             Assert.Equal(42, settings.WindowX);
             Assert.Equal("Ctrl+Alt+L", settings.Hotkey); // missing -> default
             Assert.True(settings.AutoStart);             // missing -> default
+            Assert.False(settings.WindowLocked);         // missing -> default（todo 12）
         }
         finally
         {

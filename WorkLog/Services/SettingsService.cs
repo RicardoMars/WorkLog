@@ -14,6 +14,8 @@ public sealed class SettingsData
     public int? WindowX { get; set; }
     public int? WindowY { get; set; }
     public bool AutoStart { get; set; } = true;
+    /// <summary>锁定按钮状态（todo 12）：锁定时便签不可拖动；默认解锁，重启保持。</summary>
+    public bool WindowLocked { get; set; } = false;
 }
 
 /// <summary>
