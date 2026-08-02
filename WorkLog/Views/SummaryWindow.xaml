@@ -85,7 +85,8 @@
                      设置）；内容层在最上，文字/控件不透明、不随卡片透明度变化。 -->
                 <Border x:Name="CardImageLayer"
                         CornerRadius="13"
-                        IsHitTestVisible="False" />
+                        IsHitTestVisible="False"
+                        ClipToBounds="True" />
                 <Border x:Name="CardShadeLayer"
                         CornerRadius="13"
                         IsHitTestVisible="False" />

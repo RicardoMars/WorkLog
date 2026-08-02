@@ -33,6 +33,14 @@ public sealed class SettingsData
     public string BackgroundFit { get; set; } = "fill";
     /// <summary>背景图裁剪区（todo 17）：归一化矩形 "x,y,w,h"（各分量 0~1）；解析失败回退 "0,0,1,1"。</summary>
     public string BackgroundCrop { get; set; } = "0,0,1,1";
+    /// <summary>背景图 cover 模式水平平移（todo 24）：归一化 -1~1（0=居中；±1=图片该侧
+    /// 边缘与取景框边缘对齐——仅当该方向存在溢出时可平移）。默认 0，Load 时钳制。</summary>
+    public double BackgroundOffsetX { get; set; } = 0;
+    /// <summary>背景图 cover 模式垂直平移（todo 24）：归一化 -1~1（语义同水平）。</summary>
+    public double BackgroundOffsetY { get; set; } = 0;
+    /// <summary>背景图 cover 模式缩放倍率（todo 24）：≥1（1=刚好等比铺满取景框，即
+    /// cover 基准）；放大后超出取景框的部分被裁剪不显示。默认 1，Load 时钳制下限。</summary>
+    public double BackgroundZoom { get; set; } = 1.0;
 
     /// <summary>
     /// 解析归一化裁剪矩形 "x,y,w,h"（各分量 0~1，逗号分隔）：格式合法且宽高 &gt; 0 时
@@ -127,6 +135,9 @@ public sealed class SettingsService
     {
     }
 
+    /// <summary>cover 平移偏移钳制（todo 24）：NaN 回退 0，越界钳制进 [-1,1]。</summary>
+    private static double ClampOffset(double v) => double.IsNaN(v) ? 0 : Math.Clamp(v, -1, 1);
+
     public SettingsService(string filePath)
     {
         _filePath = filePath;
@@ -170,13 +181,22 @@ public sealed class SettingsService
                         parsed.CardOpacity = Math.Clamp(parsed.CardOpacity, 0.50, 0.95);
                     }
                     if (parsed.BackgroundFit != "fill" && parsed.BackgroundFit != "fit"
-                        && parsed.BackgroundFit != "center" && parsed.BackgroundFit != "tile")
+                        && parsed.BackgroundFit != "center" && parsed.BackgroundFit != "tile"
+                        && parsed.BackgroundFit != "cover")
                     {
                         parsed.BackgroundFit = "fill";
                     }
                     if (!SettingsData.TryParseCrop(parsed.BackgroundCrop, out _, out _, out _, out _))
                     {
                         parsed.BackgroundCrop = "0,0,1,1";
+                    }
+                    // todo 24 cover 平移/缩放钳制：offset 归一化 [-1,1]（NaN 回退 0，
+                    // 越界钳制）；zoom ≥1（NaN 或 <1 回退 1）——手改 settings.json 防越界。
+                    parsed.BackgroundOffsetX = ClampOffset(parsed.BackgroundOffsetX);
+                    parsed.BackgroundOffsetY = ClampOffset(parsed.BackgroundOffsetY);
+                    if (double.IsNaN(parsed.BackgroundZoom) || parsed.BackgroundZoom < 1.0)
+                    {
+                        parsed.BackgroundZoom = 1.0;
                     }
                     return parsed;
                 }

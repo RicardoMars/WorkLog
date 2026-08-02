@@ -16,6 +16,7 @@ using Brush = System.Windows.Media.Brush;
 using Point = System.Windows.Point;
 using MouseEventArgs = System.Windows.Input.MouseEventArgs;
 using OpenFileDialog = Microsoft.Win32.OpenFileDialog;
+using Cursors = System.Windows.Input.Cursors;
 
 namespace WorkLog.Views;
 
@@ -54,6 +55,21 @@ public partial class SettingsWindow : Window
     private const double CropEdgeHit = 8;       // 边缘命中区（canvas 像素）
     private const double CropMinSize = 0.05;    // 归一化最小宽/高（防退化矩形）
 
+    // ---- cover 预览状态（todo 24：拖拽平移 + 四角手柄等比例缩放）----
+    private const double CoverHandleHit = 10;   // 角点手柄命中区（canvas 像素）
+    private const double CoverMaxZoom = 10;     // 缩放上限（UI 钳制；Load 只保下限 ≥1）
+    private const double CoverHandleSize = 12;  // 手柄边长（canvas 像素）
+    private bool _coverMode;                    // 填充方式 = cover 且已有预览图
+    private bool _coverPanning;                 // 正在拖拽平移
+    private int _coverZoomingCorner = -1;       // 正在缩放的角点序号（0=TL,1=TR,2=BL,3=BR）/-1
+    private Point _coverDragStart;              // 拖拽起点（canvas 坐标）
+    private double _coverStartOffsetX;          // 拖拽起始平移（归一化）
+    private double _coverStartOffsetY;
+    private double _coverStartZoom;             // 拖拽起始缩放
+    private double _coverStartVwn;              // 拖拽起始取景框归一化宽/高
+    private double _coverStartVhn;
+    private Point _coverDragCenter;             // 拖拽起始取景框中心（canvas 坐标）
+
     public SettingsWindow()
     {
         InitializeComponent();
@@ -79,6 +95,9 @@ public partial class SettingsWindow : Window
         BackgroundImagePath = s.BackgroundImagePath,
         BackgroundFit = s.BackgroundFit,
         BackgroundCrop = s.BackgroundCrop,
+        BackgroundOffsetX = s.BackgroundOffsetX,   // todo 24
+        BackgroundOffsetY = s.BackgroundOffsetY,   // todo 24
+        BackgroundZoom = s.BackgroundZoom,         // todo 24
     };
 
     private void PopulateControls()
@@ -103,6 +122,7 @@ public partial class SettingsWindow : Window
             "fit" => 1,
             "center" => 2,
             "tile" => 3,
+            "cover" => 4,
             _ => 0,
         };
     }
@@ -112,8 +132,9 @@ public partial class SettingsWindow : Window
         // 打开即聚焦路径框并全选：自动化（smoke）可直接键入新路径覆盖旧值。
         DbPathBox.Focus();
         DbPathBox.SelectAll();
-        // 窗口布局完成后重放裁剪选区（构造期 ActualWidth=0，UpdateCropVisual 无法定位）。
-        UpdateCropVisual();
+        // 窗口布局完成后重放预览（裁剪选区或 cover 取景框；构造期 ActualWidth=0，
+        // 摆放会跳过，OnLoaded 时 ActualWidth 已就绪）。
+        RefreshPreviewMode();
         FadeIn();
     }
 
@@ -289,8 +310,12 @@ public partial class SettingsWindow : Window
         BgImageBox.Focus();
     }
 
-    /// <summary>背景图路径变化 → 重载预览（换图时裁剪重置为全图；同路径恢复已存裁剪）。</summary>
+    /// <summary>背景图路径变化 → 重载预览（换图时裁剪重置为全图；同路径恢复已存裁剪）。
+    /// 预览模式（裁剪/cover）随当前填充方式切换。</summary>
     private void OnBgImageTextChanged(object sender, TextChangedEventArgs e) => LoadCropPreview();
+
+    /// <summary>填充方式下拉变化 → 切换预览交互模式（cover：取景框平移/缩放；其余：裁剪选区）。</summary>
+    private void OnBgFitChanged(object sender, SelectionChangedEventArgs e) => RefreshPreviewMode();
 
     private void LoadCropPreview()
     {
@@ -302,6 +327,7 @@ public partial class SettingsWindow : Window
         if (!hasImage)
         {
             CropValueText.Text = string.IsNullOrEmpty(path) ? "未选择图片" : "图片无效或不存在";
+            RefreshPreviewMode();   // 无图：cover 交互同样隐藏
             return;
         }
         CropPreviewImage.Source = bitmap;
@@ -311,7 +337,41 @@ public partial class SettingsWindow : Window
             out double cx, out double cy, out double cw, out double ch)
             ? new Rect(cx, cy, cw, ch)
             : new Rect(0, 0, 1, 1);
-        UpdateCropVisual();
+        RefreshPreviewMode();
+    }
+
+    /// <summary>
+    /// 预览模式分发：cover（填充方式=cover 且图已加载）→ 显示取景框/手柄/缩放文本，
+    /// 隐藏裁剪选区；否则恢复裁剪选区交互。两模式互斥，切来切去不破坏对方状态
+    /// （裁剪矩形与 offset/zoom 分别存储，保存时各自落盘）。
+    /// </summary>
+    private void RefreshPreviewMode()
+    {
+        // InitializeComponent 期间（事件在 XAML 解析时触发）控件可能尚未构造。
+        if (CropSelection is null || CoverWindowFrame is null)
+        {
+            return;
+        }
+        bool cover = _coverMode = FitFromIndex(BgFitBox.SelectedIndex) == "cover" && _previewBitmap is not null;
+        CropSelection.Visibility = cover ? Visibility.Collapsed : Visibility.Visible;
+        CoverWindowFrame.Visibility = cover ? Visibility.Visible : Visibility.Collapsed;
+        CoverShadeTop.Visibility = cover ? Visibility.Visible : Visibility.Collapsed;
+        CoverShadeBottom.Visibility = cover ? Visibility.Visible : Visibility.Collapsed;
+        CoverShadeLeft.Visibility = cover ? Visibility.Visible : Visibility.Collapsed;
+        CoverShadeRight.Visibility = cover ? Visibility.Visible : Visibility.Collapsed;
+        CoverHandleTL.Visibility = cover ? Visibility.Visible : Visibility.Collapsed;
+        CoverHandleTR.Visibility = cover ? Visibility.Visible : Visibility.Collapsed;
+        CoverHandleBL.Visibility = cover ? Visibility.Visible : Visibility.Collapsed;
+        CoverHandleBR.Visibility = cover ? Visibility.Visible : Visibility.Collapsed;
+        CoverZoomText.Visibility = cover ? Visibility.Visible : Visibility.Collapsed;
+        if (cover)
+        {
+            UpdateCoverVisual();
+        }
+        else
+        {
+            UpdateCropVisual();
+        }
     }
 
     // ---- 裁剪框交互：边缘/角点拖拽缩放、内部拖拽平移（不拉伸变形，预览 Uniform 显示）----
@@ -375,14 +435,55 @@ public partial class SettingsWindow : Window
         {
             return;
         }
-        var pos = e.GetPosition(CropCanvas);
-        var mode = DetermineCropDragMode(pos);
+        if (_coverMode)
+        {
+            var pos = e.GetPosition(CropCanvas);
+            var display = GetImageDisplayRect();
+            if (display.IsEmpty)
+            {
+                return;
+            }
+            GetCoverWindowRect(out double vwn, out double vhn, out double left, out double top);
+            double wx = display.X + left * display.Width;
+            double wy = display.Y + top * display.Height;
+            double ww = vwn * display.Width;
+            double wh = vhn * display.Height;
+            int corner = HitCoverCorner(pos, wx, wy, ww, wh);
+            if (corner >= 0)
+            {
+                // 四角手柄：等比例缩放（保持取景框中心不动，拖出放大 / 拖入缩小，下限 1）。
+                _coverZoomingCorner = corner;
+                _coverDragStart = pos;
+                _coverStartZoom = Math.Clamp(_data.BackgroundZoom, 1.0, CoverMaxZoom);
+                GetCoverWindowRect(out _coverStartVwn, out _coverStartVhn, out _, out _);
+                _coverDragCenter = new Point(wx + ww / 2, wy + wh / 2);
+                CropCanvas.Cursor = Cursors.SizeNWSE;
+                CropCanvas.CaptureMouse();
+                e.Handled = true;
+                return;
+            }
+            if (pos.X >= wx - 1 && pos.X <= wx + ww + 1 && pos.Y >= wy - 1 && pos.Y <= wy + wh + 1)
+            {
+                // 取景框内 = 抓住图片平移（语义：拖动图片，图片跟随鼠标）。
+                _coverPanning = true;
+                _coverDragStart = pos;
+                _coverStartOffsetX = Math.Clamp(_data.BackgroundOffsetX, -1, 1);
+                _coverStartOffsetY = Math.Clamp(_data.BackgroundOffsetY, -1, 1);
+                CropCanvas.Cursor = Cursors.SizeAll;
+                CropCanvas.CaptureMouse();
+                e.Handled = true;
+                return;
+            }
+            return;   // 取景框外：无操作
+        }
+        var cropPos = e.GetPosition(CropCanvas);
+        var mode = DetermineCropDragMode(cropPos);
         if (mode == CropDragMode.None)
         {
             return;
         }
         _cropDragMode = mode;
-        _cropDragStart = pos;
+        _cropDragStart = cropPos;
         _cropDragStartRect = _cropRect;
         CropCanvas.CaptureMouse();
         e.Handled = true;
@@ -390,6 +491,63 @@ public partial class SettingsWindow : Window
 
     private void OnCropMouseMove(object sender, MouseEventArgs e)
     {
+        if (_coverMode && _previewBitmap is not null)
+        {
+            if (!_coverPanning && _coverZoomingCorner < 0)
+            {
+                return;
+            }
+            var coverPos = e.GetPosition(CropCanvas);
+            var coverDisplay = GetImageDisplayRect();
+            if (coverDisplay.IsEmpty)
+            {
+                return;
+            }
+            if (_coverPanning)
+            {
+                // 平移：拖拽像素 ÷ 该方向最大可平移像素（(1-vwn)/2 × 显示尺寸）→ 归一化 offset。
+                // 方向语义：拖动图片向右（dx>0）→ 图片右移 → 取景框露出图片更左的部分
+                // （ox 增大，渲染 left 减小——与 CardBackground 同一约定）。
+                GetCoverWindowRect(out double vwn, out double vhn, out _, out _);
+                double cdx = coverPos.X - _coverDragStart.X;
+                double cdy = coverPos.Y - _coverDragStart.Y;
+                double maxPxX = (1 - vwn) / 2 * coverDisplay.Width;
+                double maxPxY = (1 - vhn) / 2 * coverDisplay.Height;
+                if (maxPxX > 0.5)
+                {
+                    _data.BackgroundOffsetX = Math.Clamp(_coverStartOffsetX + cdx / maxPxX, -1, 1);
+                }
+                if (maxPxY > 0.5)
+                {
+                    _data.BackgroundOffsetY = Math.Clamp(_coverStartOffsetY + cdy / maxPxY, -1, 1);
+                }
+                UpdateCoverVisual();
+                e.Handled = true;
+                return;
+            }
+            // 四角手柄等比例缩放：以拖拽起始的取景框中心为锚，手柄到中心的距离比驱动 zoom
+            // （拖出放大 / 拖入缩小），缩放后重算 offset 保持锚点（图片归一化坐标）不动。
+            double d0 = Distance(_coverDragStart, _coverDragCenter);
+            double d1 = Distance(coverPos, _coverDragCenter);
+            if (d0 > 1 && d1 > 1)
+            {
+                double zoom = Math.Clamp(_coverStartZoom * (d1 / d0), 1.0, CoverMaxZoom);
+                // 缩放后的取景框归一化宽/高（rX = vwn·z 为 cover 基线的填充比，与 z 无关）。
+                double vwn = _coverStartVwn * _coverStartZoom / zoom;
+                double vhn = _coverStartVhn * _coverStartZoom / zoom;
+                // 锚点（图片归一化坐标）＝ 起始取景框中心：cx = (1 - ox·(1-vwn))/2。
+                double cx = (1 - _coverStartOffsetX * (1 - _coverStartVwn)) / 2;
+                double cy = (1 - _coverStartOffsetY * (1 - _coverStartVhn)) / 2;
+                double ox = 1 - vwn < 1e-6 ? 0 : Math.Clamp((1 - 2 * cx) / (1 - vwn), -1, 1);
+                double oy = 1 - vhn < 1e-6 ? 0 : Math.Clamp((1 - 2 * cy) / (1 - vhn), -1, 1);
+                _data.BackgroundZoom = zoom;
+                _data.BackgroundOffsetX = ox;
+                _data.BackgroundOffsetY = oy;
+                UpdateCoverVisual();
+            }
+            e.Handled = true;
+            return;
+        }
         if (_cropDragMode == CropDragMode.None || _previewBitmap is null)
         {
             return;
@@ -456,6 +614,19 @@ public partial class SettingsWindow : Window
 
     private void OnCropMouseUp(object sender, MouseButtonEventArgs e)
     {
+        if (_coverMode)
+        {
+            if (!_coverPanning && _coverZoomingCorner < 0)
+            {
+                return;
+            }
+            _coverPanning = false;
+            _coverZoomingCorner = -1;
+            CropCanvas.Cursor = Cursors.Arrow;
+            CropCanvas.ReleaseMouseCapture();
+            e.Handled = true;
+            return;
+        }
         if (_cropDragMode == CropDragMode.None)
         {
             return;
@@ -464,6 +635,14 @@ public partial class SettingsWindow : Window
         CropCanvas.ReleaseMouseCapture();
         // 裁剪值已随拖拽实时写入 _data.BackgroundCrop（UpdateCropVisual）。
         e.Handled = true;
+    }
+
+    /// <summary>两点欧氏距离（缩放手柄比例用）。</summary>
+    private static double Distance(Point a, Point b)
+    {
+        double dx = a.X - b.X;
+        double dy = a.Y - b.Y;
+        return Math.Sqrt(dx * dx + dy * dy);
     }
 
     /// <summary>按当前归一化矩形摆放选区框 + 同步文本与 _data.BackgroundCrop（钳制 0~1）。
@@ -494,6 +673,102 @@ public partial class SettingsWindow : Window
 
     private static string F(double v) => v.ToString("0.####");
 
+    // ---- cover 预览（todo 24）：取景框 = 图片归一化坐标中的可见窗口；拖拽平移 + 四角手柄等比例缩放 ----
+
+    /// <summary>
+    /// 取景框归一化矩形（0~1 图片坐标）与当前 zoom/offset 的关系（与 CardBackground 渲染
+    /// 同一套数学，基线用预览区宽高比）：
+    ///   s = max(cw/pw, ch/ph)（cover 基准等比铺满）→ vwn = cw/(s·z)/pw、vhn = ch/(s·z)/ph；
+    ///   left = (1-vwn)/2·(1-ox)（ox=±1 → 取景框该侧边缘对齐图片边缘）。
+    /// </summary>
+    private void GetCoverWindowRect(out double vwn, out double vhn, out double left, out double top)
+    {
+        double pw = _previewBitmap!.PixelWidth;
+        double ph = _previewBitmap.PixelHeight;
+        double cw = CropCanvas.ActualWidth;
+        double ch = CropCanvas.ActualHeight;
+        double s = Math.Max(cw / pw, ch / ph);
+        double z = Math.Clamp(_data.BackgroundZoom, 1.0, CoverMaxZoom);
+        vwn = Math.Clamp(cw / (s * z) / pw, 1e-6, 1.0);
+        vhn = Math.Clamp(ch / (s * z) / ph, 1e-6, 1.0);
+        double ox = Math.Clamp(_data.BackgroundOffsetX, -1, 1);
+        double oy = Math.Clamp(_data.BackgroundOffsetY, -1, 1);
+        left = (1 - vwn) / 2 * (1 - ox);
+        top = (1 - vhn) / 2 * (1 - oy);
+    }
+
+    /// <summary>
+    /// 按当前 offset/zoom 摆放取景框、四边遮罩、四角手柄，并同步保存值到 _data
+    /// （与裁剪框同一语义：交互即写入，保存时随 _data 落盘）+ 更新缩放百分比文本。
+    /// 布局未完成（ActualWidth=0）时仅写入保存值，OnLoaded/RefreshPreviewMode 会重放。
+    /// </summary>
+    private void UpdateCoverVisual()
+    {
+        if (_previewBitmap is null)
+        {
+            return;
+        }
+        GetCoverWindowRect(out double vwn, out double vhn, out double left, out double top);
+        double ox = Math.Clamp(_data.BackgroundOffsetX, -1, 1);
+        double oy = Math.Clamp(_data.BackgroundOffsetY, -1, 1);
+        double zoom = Math.Clamp(_data.BackgroundZoom, 1.0, CoverMaxZoom);
+        // 保存值先行（任何布局状态下都成立，防止"预览刚显示、ActualWidth 仍为 0"吞掉交互）。
+        _data.BackgroundOffsetX = ox;
+        _data.BackgroundOffsetY = oy;
+        _data.BackgroundZoom = zoom;
+        CoverZoomText.Text = $"缩放 {zoom * 100:F0}% · 拖动图片平移 / 拖角等比例缩放";
+        var display = GetImageDisplayRect();
+        if (display.IsEmpty)
+        {
+            return;   // 布局未完成（窗口未显示），OnLoaded/RefreshPreviewMode 会重放
+        }
+        double wx = display.X + left * display.Width;
+        double wy = display.Y + top * display.Height;
+        double ww = vwn * display.Width;
+        double wh = vhn * display.Height;
+        // 四边遮罩：取景框外的图片区域压暗（可视化"超出取景框的部分不显示"）。
+        PlaceRect(CoverShadeTop, display.X, display.Y, display.Width, wy - display.Y);
+        PlaceRect(CoverShadeBottom, display.X, wy + wh, display.Width, display.Bottom - (wy + wh));
+        PlaceRect(CoverShadeLeft, display.X, wy, wx - display.X, wh);
+        PlaceRect(CoverShadeRight, wx + ww, wy, display.Right - (wx + ww), wh);
+        // 取景框描边 + 四角手柄（以角点为中心）。
+        PlaceRect(CoverWindowFrame, wx, wy, ww, wh);
+        double hs = CoverHandleSize;
+        PlaceRect(CoverHandleTL, wx - hs / 2, wy - hs / 2, hs, hs);
+        PlaceRect(CoverHandleTR, wx + ww - hs / 2, wy - hs / 2, hs, hs);
+        PlaceRect(CoverHandleBL, wx - hs / 2, wy + wh - hs / 2, hs, hs);
+        PlaceRect(CoverHandleBR, wx + ww - hs / 2, wy + wh - hs / 2, hs, hs);
+    }
+
+    /// <summary>摆放元素：宽高 < 0.5px 时折叠（贴边遮罩宽度为 0 时无需渲染）。</summary>
+    private static void PlaceRect(FrameworkElement el, double x, double y, double w, double h)
+    {
+        if (w < 0.5 || h < 0.5)
+        {
+            el.Visibility = Visibility.Collapsed;
+            return;
+        }
+        el.Visibility = Visibility.Visible;
+        el.Width = w;
+        el.Height = h;
+        Canvas.SetLeft(el, x);
+        Canvas.SetTop(el, y);
+    }
+
+    /// <summary>角点手柄命中：距任一取景框角点 ≤ CoverHandleHit 返回序号（0=TL,1=TR,2=BL,3=BR），否则 -1。</summary>
+    private int HitCoverCorner(Point pos, double wx, double wy, double ww, double wh)
+    {
+        Point[] corners = { new(wx, wy), new(wx + ww, wy), new(wx, wy + wh), new(wx + ww, wy + wh) };
+        for (int i = 0; i < corners.Length; i++)
+        {
+            if (Math.Abs(pos.X - corners[i].X) <= CoverHandleHit && Math.Abs(pos.Y - corners[i].Y) <= CoverHandleHit)
+            {
+                return i;
+            }
+        }
+        return -1;
+    }
+
     // ---------------- 保存 ----------------
 
     private void OnSaveClick(object sender, RoutedEventArgs e)
@@ -508,14 +783,18 @@ public partial class SettingsWindow : Window
         bool themeChanged = !string.Equals(_original.Theme, theme, StringComparison.OrdinalIgnoreCase);
 
         // todo 17 主题扩展：收集透明度 / 背景图 / 填充方式 / 裁剪（裁剪在裁剪框拖拽时已写入
-        // _data.BackgroundCrop，此处无需再取）；任一变化 → 保存后自动重启生效。
+        // _data.BackgroundCrop，cover 的 offset/zoom 在预览交互时已写入 _data），任一变化 →
+        // 保存后自动重启生效。
         var opacity = OpacitySlider.Value / 100.0;
         var bgImage = NormalizeBgPath(BgImageBox.Text);
         var fit = FitFromIndex(BgFitBox.SelectedIndex);
         bool cardChanged = Math.Abs(_original.CardOpacity - opacity) > 1e-6
             || !string.Equals(_original.BackgroundImagePath ?? string.Empty, bgImage ?? string.Empty, StringComparison.OrdinalIgnoreCase)
             || !string.Equals(_original.BackgroundFit, fit, StringComparison.OrdinalIgnoreCase)
-            || !string.Equals(_original.BackgroundCrop, _data.BackgroundCrop, StringComparison.OrdinalIgnoreCase);
+            || !string.Equals(_original.BackgroundCrop, _data.BackgroundCrop, StringComparison.OrdinalIgnoreCase)
+            || Math.Abs(_original.BackgroundOffsetX - _data.BackgroundOffsetX) > 1e-6   // todo 24
+            || Math.Abs(_original.BackgroundOffsetY - _data.BackgroundOffsetY) > 1e-6   // todo 24
+            || Math.Abs(_original.BackgroundZoom - _data.BackgroundZoom) > 1e-6;        // todo 24
 
         // 数据库路径可写性校验（todo 15 失败路径）：新路径必须先能建目录+建表，
         // 否则提示且不切换（绝不保存一个会让下次启动崩溃的路径）。
@@ -586,12 +865,13 @@ public partial class SettingsWindow : Window
     private static string? NormalizeBgPath(string? text) =>
         string.IsNullOrWhiteSpace(text) ? null : text.Trim();
 
-    /// <summary>填充方式下拉索引 → 设置值（fill/fit/center/tile）。</summary>
+    /// <summary>填充方式下拉索引 → 设置值（fill/fit/center/tile/cover）。</summary>
     private static string FitFromIndex(int index) => index switch
     {
         1 => "fit",
         2 => "center",
         3 => "tile",
+        4 => "cover",
         _ => "fill",
     };
 

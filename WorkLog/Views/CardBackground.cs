@@ -1,4 +1,5 @@
 using System.IO;
+using System.Runtime.CompilerServices;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
@@ -53,7 +54,7 @@ public static class CardBackground
     /// </summary>
     public static void Apply(Border imageLayer, Border shadeLayer, SettingsData settings, out SolidColorBrush? topColor)
     {
-        imageLayer.Background = BuildBackgroundBrush(settings, out topColor);
+        imageLayer.Background = BuildBackgroundBrush(imageLayer, settings, out topColor);
         TopColorBrush = topColor;
         // 底层不透明度 = 卡片不透明度（滑块语义）：50% → 底图/渐变以半透明透出桌面。
         imageLayer.Opacity = Math.Clamp(settings.CardOpacity, 0.50, 0.95);
@@ -71,21 +72,30 @@ public static class CardBackground
     /// </summary>
     public static void ApplyAcrylic(Border imageLayer, Border shadeLayer)
     {
+        DetachCover(imageLayer);   // 丙烯酸分支清空底层：cover 的尺寸回调必须摘除，否则后续
+                                   // SizeChanged 会把图片刷回、盖住 DWM 模糊。
         imageLayer.Background = null;
         imageLayer.Opacity = 1;
         shadeLayer.Background = null;
         shadeLayer.Opacity = 0;
     }
 
-    /// <summary>底层刷：背景图片（裁剪+填充）→ 任何失败回退主题渐变；out 为对应顶部过渡色。</summary>
-    private static Brush BuildBackgroundBrush(SettingsData settings, out SolidColorBrush? topColor)
+    /// <summary>底层刷：背景图片（裁剪+填充/cover）→ 任何失败回退主题渐变；out 为对应顶部过渡色。</summary>
+    private static Brush BuildBackgroundBrush(Border imageLayer, SettingsData settings, out SolidColorBrush? topColor)
     {
         if (!string.IsNullOrWhiteSpace(settings.BackgroundImagePath)
             && TryLoadImage(settings.BackgroundImagePath) is { } bitmap)
         {
             topColor = ExtractTopColor(bitmap, settings);
+            if (string.Equals(settings.BackgroundFit, "cover", StringComparison.OrdinalIgnoreCase))
+            {
+                AttachCover(imageLayer, bitmap, settings);   // cover：尺寸相关取景框，走回调刷新
+                return (Brush)imageLayer.Background!;
+            }
+            DetachCover(imageLayer);
             return BuildImageBrush(bitmap, settings);
         }
+        DetachCover(imageLayer);
         topColor = null;
         // 主题渐变兜底：FindResource 在窗口解析时已取到当前主题（深/浅）变体。
         return Application.Current.Resources["CardGradientBrush"] as Brush
@@ -243,5 +253,98 @@ public static class CardBackground
         }
         brush.Freeze();
         return brush;
+    }
+
+    // ---------------- cover 模式（todo 24：等比铺满 + 平移/缩放） ----------------
+
+    /// <summary>
+    /// cover 渲染状态（每层一份，挂在 ConditionalWeakTable 弱键上——窗口关闭、层被 GC 后
+    /// 条目自动失效，不泄漏）：SizeChanged 时按层当前实际尺寸重算取景框。cover 基线
+    /// （等比铺满的裁剪方向）依赖元素宽高比，而 Apply 常在布局前（ActualWidth=0）调用，
+    /// 故必须延迟到元素尺寸就绪后再算，且尺寸变化（如便签展开/收起）时跟着重算。
+    /// </summary>
+    private sealed class CoverState
+    {
+        public CoverState(BitmapImage bitmap, SettingsData settings, ImageBrush brush)
+        {
+            Bitmap = bitmap;
+            Settings = settings;
+            Brush = brush;
+        }
+
+        public BitmapImage Bitmap;
+        public SettingsData Settings;
+        public ImageBrush Brush;
+    }
+
+    private static readonly ConditionalWeakTable<Border, CoverState> CoverStates = new();
+
+    /// <summary>
+    /// cover 分支挂载：铺 UniformToFill 的 ImageBrush（等比铺满、短边贴齐、长边超出被裁——
+    /// 不拉伸的关键），取景框（Viewbox）由当前 offset/zoom 与元素实际尺寸实时算出。
+    /// 注意：cover 以**全图**为源（忽略 BackgroundCrop——预览与渲染都以全图一致呈现，
+    /// 与裁剪选区交互互斥：cover 模式下裁剪 UI 被替换为平移/缩放 UI）。
+    /// </summary>
+    private static void AttachCover(Border layer, BitmapImage bitmap, SettingsData settings)
+    {
+        var brush = new ImageBrush(bitmap)
+        {
+            ViewboxUnits = BrushMappingMode.Absolute,
+            Stretch = Stretch.UniformToFill,   // 等比铺满：短边贴齐、长边超出（由 Viewbox 收窄）
+        };
+        layer.Background = brush;
+        CoverStates.Remove(layer);
+        CoverStates.Add(layer, new CoverState(bitmap, settings, brush));
+        layer.SizeChanged -= OnCoverLayerSizeChanged;
+        layer.SizeChanged += OnCoverLayerSizeChanged;
+        UpdateCoverViewbox(layer, brush, bitmap, settings);
+    }
+
+    /// <summary>摘除 cover 状态（渐变兜底 / 其他填充方式 / 丙烯酸清空时调用），
+    /// 防止 SizeChanged 回调把已替换的背景（收起态单色等）刷回图片。</summary>
+    private static void DetachCover(Border layer)
+    {
+        layer.SizeChanged -= OnCoverLayerSizeChanged;
+        CoverStates.Remove(layer);
+    }
+
+    private static void OnCoverLayerSizeChanged(object sender, SizeChangedEventArgs e)
+    {
+        if (sender is not Border layer
+            || !CoverStates.TryGetValue(layer, out var state)
+            || layer.Background != state.Brush)   // 引用守卫：背景已被替换（收起态单色/丙烯酸
+                                                  // 清空/重 Apply）时不再更新，绝不覆盖别人的背景
+        {
+            return;
+        }
+        UpdateCoverViewbox(layer, state.Brush, state.Bitmap, state.Settings);
+    }
+
+    /// <summary>
+    /// 按元素当前实际尺寸重算 cover 取景框（Viewbox 绝对像素坐标）。数学：
+    ///   s = max(w/W, h/H)               cover 基准缩放（等比铺满）
+    ///   vwn = w/(s·z)/W, vhn = h/(s·z)/H  取景框在图片归一化坐标中的宽高（z = zoom ≥1）
+    ///   left = (1-vwn)/2·(1-ox)          平移：ox=±1 → 取景框该侧边缘对齐图片边缘
+    /// 取景框宽高比恒等于元素宽高比 → Stretch=UniformToFill ≡ 无变形精确铺满（不拉伸）。
+    /// </summary>
+    private static void UpdateCoverViewbox(Border layer, ImageBrush brush, BitmapImage bitmap, SettingsData settings)
+    {
+        double w = layer.ActualWidth;
+        double h = layer.ActualHeight;
+        double pw = bitmap.PixelWidth;
+        double ph = bitmap.PixelHeight;
+        if (w <= 0 || h <= 0 || pw <= 0 || ph <= 0)
+        {
+            return;   // 未布局：等 SizeChanged 带真实尺寸再来
+        }
+        double s = Math.Max(w / pw, h / ph);
+        double z = Math.Max(1.0, settings.BackgroundZoom);
+        double vwn = Math.Clamp(w / (s * z) / pw, 1e-6, 1.0);
+        double vhn = Math.Clamp(h / (s * z) / ph, 1e-6, 1.0);
+        double ox = Math.Clamp(settings.BackgroundOffsetX, -1, 1);
+        double oy = Math.Clamp(settings.BackgroundOffsetY, -1, 1);
+        double left = (1 - vwn) / 2 * (1 - ox);
+        double top = (1 - vhn) / 2 * (1 - oy);
+        brush.Viewbox = new Rect(left * pw, top * ph, vwn * pw, vhn * ph);
     }
 }

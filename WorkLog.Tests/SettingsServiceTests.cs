@@ -36,6 +36,9 @@ public class SettingsServiceTests
             Assert.Null(settings.BackgroundImagePath);         // todo 17: 默认无背景图
             Assert.Equal("fill", settings.BackgroundFit);      // todo 17: 默认填充"拉伸"
             Assert.Equal("0,0,1,1", settings.BackgroundCrop);  // todo 17: 默认裁剪全图
+            Assert.Equal(0, settings.BackgroundOffsetX);       // todo 24: 默认 cover 水平居中
+            Assert.Equal(0, settings.BackgroundOffsetY);       // todo 24: 默认 cover 垂直居中
+            Assert.Equal(1.0, settings.BackgroundZoom);        // todo 24: 默认 cover 缩放 1（基准）
             Assert.True(File.Exists(path), "Load must rebuild the settings file when missing");
         }
         finally
@@ -120,6 +123,9 @@ public class SettingsServiceTests
                 BackgroundImagePath = @"C:\tmp\bg.png", // todo 17
                 BackgroundFit = "tile",           // todo 17
                 BackgroundCrop = "0.25,0.25,0.5,0.5",   // todo 17
+                BackgroundOffsetX = 0.75,         // todo 24
+                BackgroundOffsetY = -0.5,         // todo 24
+                BackgroundZoom = 2.5,             // todo 24
             });
 
             var loaded = service.Load();
@@ -136,6 +142,9 @@ public class SettingsServiceTests
             Assert.Equal(@"C:\tmp\bg.png", loaded.BackgroundImagePath);
             Assert.Equal("tile", loaded.BackgroundFit);
             Assert.Equal("0.25,0.25,0.5,0.5", loaded.BackgroundCrop);
+            Assert.Equal(0.75, loaded.BackgroundOffsetX);   // todo 24: round-trip
+            Assert.Equal(-0.5, loaded.BackgroundOffsetY);   // todo 24: round-trip
+            Assert.Equal(2.5, loaded.BackgroundZoom);       // todo 24: round-trip
         }
         finally
         {
@@ -211,6 +220,9 @@ public class SettingsServiceTests
             Assert.Null(settings.BackgroundImagePath);   // missing -> default（todo 17）
             Assert.Equal("fill", settings.BackgroundFit);// missing -> default（todo 17）
             Assert.Equal("0,0,1,1", settings.BackgroundCrop); // missing -> default（todo 17）
+            Assert.Equal(0, settings.BackgroundOffsetX); // missing -> default（todo 24）
+            Assert.Equal(0, settings.BackgroundOffsetY); // missing -> default（todo 24）
+            Assert.Equal(1.0, settings.BackgroundZoom);  // missing -> default（todo 24）
         }
         finally
         {
@@ -387,5 +399,76 @@ public class SettingsServiceTests
         Assert.False(SettingsData.TryParseCrop("0,0,1,NaN", out _, out _, out _, out _));
         Assert.False(SettingsData.TryParseCrop("0,0,0,0.5", out _, out _, out _, out _));
         Assert.False(SettingsData.TryParseCrop("0.5,0.5,0.5,0", out _, out _, out _, out _));
+    }
+
+    // ---------------- cover 模式校验（todo 24：平移偏移 / 缩放倍率钳制） ----------------
+
+    [Fact]
+    public void Load_CoverFit_IsAccepted()
+    {
+        var dir = NewTempDir();
+        Directory.CreateDirectory(dir);
+        try
+        {
+            var path = Path.Combine(dir, "settings.json");
+            File.WriteAllText(path, "{ \"backgroundFit\": \"cover\" }");
+
+            Assert.Equal("cover", new SettingsService(path).Load().BackgroundFit);   // 新合法值
+        }
+        finally
+        {
+            Directory.Delete(dir, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void Load_OffsetOutOfRange_ClampedToMinusOneAndOne()
+    {
+        var dir = NewTempDir();
+        Directory.CreateDirectory(dir);
+        try
+        {
+            var highPath = Path.Combine(dir, "high.json");
+            var lowPath = Path.Combine(dir, "low.json");
+            var nanPath = Path.Combine(dir, "nan.json");
+            File.WriteAllText(highPath, "{ \"backgroundOffsetX\": 5.0, \"backgroundOffsetY\": 3.0 }");
+            File.WriteAllText(lowPath, "{ \"backgroundOffsetX\": -5.0, \"backgroundOffsetY\": -3.0 }");
+            File.WriteAllText(nanPath, "{ \"backgroundOffsetX\": NaN, \"backgroundOffsetY\": NaN }");
+
+            Assert.Equal(1.0, new SettingsService(highPath).Load().BackgroundOffsetX);
+            Assert.Equal(1.0, new SettingsService(highPath).Load().BackgroundOffsetY);
+            Assert.Equal(-1.0, new SettingsService(lowPath).Load().BackgroundOffsetX);
+            Assert.Equal(-1.0, new SettingsService(lowPath).Load().BackgroundOffsetY);
+            Assert.Equal(0.0, new SettingsService(nanPath).Load().BackgroundOffsetX);   // NaN 回退 0
+            Assert.Equal(0.0, new SettingsService(nanPath).Load().BackgroundOffsetY);
+        }
+        finally
+        {
+            Directory.Delete(dir, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void Load_ZoomBelowOneOrNaN_FallsBackToOne()
+    {
+        var dir = NewTempDir();
+        Directory.CreateDirectory(dir);
+        try
+        {
+            var lowPath = Path.Combine(dir, "low.json");
+            var nanPath = Path.Combine(dir, "nan.json");
+            var validPath = Path.Combine(dir, "valid.json");
+            File.WriteAllText(lowPath, "{ \"backgroundZoom\": 0.4 }");
+            File.WriteAllText(nanPath, "{ \"backgroundZoom\": NaN }");
+            File.WriteAllText(validPath, "{ \"backgroundZoom\": 3.2 }");
+
+            Assert.Equal(1.0, new SettingsService(lowPath).Load().BackgroundZoom);      // <1 回退 1
+            Assert.Equal(1.0, new SettingsService(nanPath).Load().BackgroundZoom);      // NaN 回退 1
+            Assert.Equal(3.2, new SettingsService(validPath).Load().BackgroundZoom);    // ≥1 原样保留
+        }
+        finally
+        {
+            Directory.Delete(dir, recursive: true);
+        }
     }
 }

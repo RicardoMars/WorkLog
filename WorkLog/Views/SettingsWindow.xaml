@@ -157,7 +157,8 @@
                      设置）；内容层在最上，文字/控件不透明、不随卡片透明度变化。 -->
                 <Border x:Name="CardImageLayer"
                         CornerRadius="13"
-                        IsHitTestVisible="False" />
+                        IsHitTestVisible="False"
+                        ClipToBounds="True" />
                 <Border x:Name="CardShadeLayer"
                         CornerRadius="13"
                         IsHitTestVisible="False" />
@@ -350,11 +351,13 @@
                                   Margin="0,6,0,0"
                                   HorizontalAlignment="Left"
                                   MinWidth="160"
-                                  Style="{StaticResource SettingsComboBoxStyle}">
+                                  Style="{StaticResource SettingsComboBoxStyle}"
+                                  SelectionChanged="OnBgFitChanged">
                             <ComboBoxItem Content="填充（拉伸铺满）" />
                             <ComboBoxItem Content="适应（完整显示）" />
                             <ComboBoxItem Content="居中（原始大小）" />
                             <ComboBoxItem Content="平铺（重复排列）" />
+                            <ComboBoxItem Content="覆盖（等比铺满）" />
                         </ComboBox>
 
                         <!-- ⑤e 裁剪预览（todo 17）：图上显示可拖拽矩形选区——
@@ -386,6 +389,54 @@
                                             BorderBrush="#FF4C9EFF"
                                             BorderThickness="2"
                                             CornerRadius="3" />
+                                    <!-- todo 24 cover 预览：取景框外四边遮罩（可视化"超出部分
+                                         不显示"）+ 取景框描边 + 四角缩放手柄；代码在 cover 模式
+                                         下摆放并显示，非 cover 时全部 Collapsed。 -->
+                                    <Border x:Name="CoverShadeTop"
+                                            Background="#66000000"
+                                            Visibility="Collapsed" />
+                                    <Border x:Name="CoverShadeBottom"
+                                            Background="#66000000"
+                                            Visibility="Collapsed" />
+                                    <Border x:Name="CoverShadeLeft"
+                                            Background="#66000000"
+                                            Visibility="Collapsed" />
+                                    <Border x:Name="CoverShadeRight"
+                                            Background="#66000000"
+                                            Visibility="Collapsed" />
+                                    <Border x:Name="CoverWindowFrame"
+                                            BorderBrush="#FF4C9EFF"
+                                            BorderThickness="2"
+                                            CornerRadius="2"
+                                            Visibility="Collapsed" />
+                                    <Border x:Name="CoverHandleTL"
+                                            Background="White"
+                                            BorderBrush="#FF4C9EFF"
+                                            BorderThickness="1"
+                                            CornerRadius="2"
+                                            AutomationProperties.AutomationId="CoverHandleTL"
+                                            Visibility="Collapsed" />
+                                    <Border x:Name="CoverHandleTR"
+                                            Background="White"
+                                            BorderBrush="#FF4C9EFF"
+                                            BorderThickness="1"
+                                            CornerRadius="2"
+                                            AutomationProperties.AutomationId="CoverHandleTR"
+                                            Visibility="Collapsed" />
+                                    <Border x:Name="CoverHandleBL"
+                                            Background="White"
+                                            BorderBrush="#FF4C9EFF"
+                                            BorderThickness="1"
+                                            CornerRadius="2"
+                                            AutomationProperties.AutomationId="CoverHandleBL"
+                                            Visibility="Collapsed" />
+                                    <Border x:Name="CoverHandleBR"
+                                            Background="White"
+                                            BorderBrush="#FF4C9EFF"
+                                            BorderThickness="1"
+                                            CornerRadius="2"
+                                            AutomationProperties.AutomationId="CoverHandleBR"
+                                            Visibility="Collapsed" />
                                 </Canvas>
                             </Grid>
                         </Border>
@@ -395,6 +446,12 @@
                                    FontSize="{StaticResource FontSizeSmall}"
                                    Foreground="{StaticResource TextSecondaryBrush}"
                                    Text="未选择图片" />
+                        <TextBlock x:Name="CoverZoomText"
+                                   AutomationProperties.AutomationId="CoverZoomText"
+                                   Margin="0,4,0,0"
+                                   FontSize="{StaticResource FontSizeSmall}"
+                                   Foreground="{StaticResource TextSecondaryBrush}"
+                                   Visibility="Collapsed" />
 
                         <!-- ⑥ 自动收缩开关（关闭后常驻展开） -->
                         <CheckBox x:Name="AutoCollapseBox"
