@@ -116,6 +116,10 @@ public partial class SettingsWindow : Window
         // 窗口布局完成后重放预览（裁剪选区或 cover 取景框；构造期 ActualWidth=0，
         // 摆放会跳过，OnLoaded 时 ActualWidth 已就绪）。
         RefreshPreviewMode();
+        // todo 26：打开即到前台（普通窗口标准行为，非置顶）——从托盘/菜单打开时
+        // 进程可能不是前台进程，Windows 前台锁会拒绝 SetForegroundWindow，
+        // TitleBarTheme 内部用 AttachThreadInput 兼容。
+        TitleBarTheme.ActivateToForeground(this);
         FadeIn();
     }
 
@@ -131,6 +135,8 @@ public partial class SettingsWindow : Window
         }
         // 级联位置已钳制进工作区；此兜底保证任何情况下窗口完整在屏内。
         ClampToWorkArea();
+        // todo 26：标题栏颜色跟随应用内主题（深/浅），而非 Windows 系统主题。
+        TitleBarTheme.Apply(this, !string.Equals(_data.Theme, LightTheme, StringComparison.OrdinalIgnoreCase));
     }
 
     /// <summary>关闭即递减级联计数（todo 16）：重开窗口时回到可用偏移。</summary>

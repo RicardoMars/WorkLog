@@ -85,6 +85,19 @@ public partial class CoverWindow : Window
     {
         // 布局完成后重放预览（构造期 ActualWidth=0，取景框摆放会跳过）。
         RenderPreview();
+        // todo 26：打开即到前台（普通窗口标准行为，非置顶）——TitleBarTheme 内部
+        // 用 AttachThreadInput 兼容 Windows 前台锁。
+        TitleBarTheme.ActivateToForeground(this);
+    }
+
+    /// <summary>todo 26：标题栏颜色跟随应用内主题（深/浅），而非 Windows 系统主题。</summary>
+    protected override void OnSourceInitialized(EventArgs e)
+    {
+        base.OnSourceInitialized(e);
+        // 主题取当前已生效设置（_data 可能是设置窗口的未保存草稿，主题只随重启生效，
+        // 因此磁盘上的 settings 才是本进程实际应用的主题）。
+        var theme = _settingsService.Load().Theme;
+        TitleBarTheme.Apply(this, !string.Equals(theme, "light", StringComparison.OrdinalIgnoreCase));
     }
 
     private void OnPreviewKeyDown(object sender, KeyEventArgs e)
