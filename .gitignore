@@ -9,3 +9,6 @@ obj/
 
 # User settings
 *.userprefs
+
+# Planning artifacts (never track)
+.omo/
