@@ -23,6 +23,9 @@
         <SolidColorBrush x:Key="ButtonPressedBrush" Color="#33FFFFFF" />
         <SolidColorBrush x:Key="AcrylicTintBrush" Color="#33000000" />
         <SolidColorBrush x:Key="ToastBackgroundBrush" Color="#E6212B36" />
+        <!-- 普通窗口底色（todo 25）：设置窗口/CoverWindow 用标准窗口样式时的主题跟随底色。
+             深色 = 与卡片渐变一致的实底（不透明——标准窗口无半透明合成）。 -->
+        <SolidColorBrush x:Key="WindowBackgroundBrush" Color="#FF212B36" />
 
         <!-- ==================== Light theme variants (todo 15) ====================
              设置中心主题切换：App.OnStartup 按 settings.Theme=="light" 用这些 key 覆盖
@@ -35,6 +38,7 @@
         <SolidColorBrush x:Key="InputBackgroundBrushLight" Color="#14212B36" />
         <SolidColorBrush x:Key="ToastBackgroundBrushLight" Color="#F0F5F7FA" />
         <SolidColorBrush x:Key="AcrylicTintLightBrush" Color="#33FFFFFF" />
+        <SolidColorBrush x:Key="WindowBackgroundBrushLight" Color="#FFF5F7FA" />
         <LinearGradientBrush x:Key="CardGradientBrushLight" StartPoint="0,0" EndPoint="0,1">
             <GradientStop Color="#CCF5F7FA" Offset="0.0" />
             <GradientStop Color="#B3E8ECF1" Offset="1.0" />

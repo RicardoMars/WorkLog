@@ -1,0 +1,191 @@
+<Window x:Class="WorkLog.Views.CoverWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Cover 背景设置"
+        Width="420"
+        Height="610"
+        WindowStyle="SingleBorderWindow"
+        ShowInTaskbar="True"
+        ResizeMode="CanResize"
+        WindowStartupLocation="Manual"
+        Background="{DynamicResource WindowBackgroundBrush}"
+        AutomationProperties.AutomationId="CoverWindow"
+        Loaded="OnLoaded"
+        PreviewKeyDown="OnPreviewKeyDown">
+    <Grid Margin="16,14,16,14">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+
+        <!-- 预览标题 -->
+        <TextBlock Grid.Row="0"
+                   Text="便签预览（完整外观 · 图片在文字之下）"
+                   FontSize="{StaticResource FontSizeSmall}"
+                   Foreground="{StaticResource TextSecondaryBrush}" />
+
+        <!-- 预览区（核心）：模拟便签卡片完整样子（340×412）。
+             结构自底向上 = 图片层（cover 渲染）→ 黑色遮罩（CardOpacity）→ 文字占位层
+             （示意"图片在文字下"，与实际便签一致）；最上为交互层（拖图片平移 + 四角手柄缩放）。 -->
+        <Border x:Name="PreviewCard"
+                Grid.Row="1"
+                Width="340"
+                Height="412"
+                Margin="0,10,0,10"
+                HorizontalAlignment="Center"
+                VerticalAlignment="Center"
+                CornerRadius="14"
+                BorderBrush="{StaticResource CardBorderBrush}"
+                BorderThickness="1"
+                Effect="{StaticResource CardShadowEffect}"
+                AutomationProperties.AutomationId="CoverPreviewCard">
+            <Grid>
+                <Border x:Name="CardImageLayer"
+                        CornerRadius="13"
+                        ClipToBounds="True" />
+                <Border x:Name="CardShadeLayer"
+                        CornerRadius="13" />
+                <StackPanel Margin="18,16,18,0"
+                            IsHitTestVisible="False">
+                    <TextBlock x:Name="PreviewTitle"
+                               FontSize="{StaticResource FontSizeTitle}"
+                               FontWeight="SemiBold"
+                               Foreground="#D9FFFFFF" />
+                    <TextBlock Text="09:00 完成需求评审"
+                               Margin="0,14,0,0"
+                               Foreground="#A6FFFFFF" />
+                    <TextBlock Text="10:30 回复工作邮件"
+                               Margin="0,8,0,0"
+                               Foreground="#A6FFFFFF" />
+                    <TextBlock Text="14:00 整理周报素材"
+                               Margin="0,8,0,0"
+                               Foreground="#A6FFFFFF" />
+                    <TextBlock Text="16:20 同步项目进度"
+                               Margin="0,8,0,0"
+                               Foreground="#A6FFFFFF" />
+                </StackPanel>
+                <Canvas x:Name="PreviewOverlay"
+                        Background="Transparent"
+                        Cursor="SizeAll"
+                        MouseLeftButtonDown="OnPreviewMouseDown"
+                        MouseMove="OnPreviewMouseMove"
+                        MouseLeftButtonUp="OnPreviewMouseUp">
+                    <Border x:Name="HandleTL"
+                            Width="12"
+                            Height="12"
+                            Background="White"
+                            BorderBrush="#FF4C9EFF"
+                            BorderThickness="1"
+                            CornerRadius="2"
+                            AutomationProperties.AutomationId="CoverHandleTL" />
+                    <Border x:Name="HandleTR"
+                            Width="12"
+                            Height="12"
+                            Background="White"
+                            BorderBrush="#FF4C9EFF"
+                            BorderThickness="1"
+                            CornerRadius="2"
+                            AutomationProperties.AutomationId="CoverHandleTR" />
+                    <Border x:Name="HandleBL"
+                            Width="12"
+                            Height="12"
+                            Background="White"
+                            BorderBrush="#FF4C9EFF"
+                            BorderThickness="1"
+                            CornerRadius="2"
+                            AutomationProperties.AutomationId="CoverHandleBL" />
+                    <Border x:Name="HandleBR"
+                            Width="12"
+                            Height="12"
+                            Background="White"
+                            BorderBrush="#FF4C9EFF"
+                            BorderThickness="1"
+                            CornerRadius="2"
+                            AutomationProperties.AutomationId="CoverHandleBR" />
+                </Canvas>
+            </Grid>
+        </Border>
+
+        <!-- 卡片/背景透明度（与 CardOpacity 一致，50%~95%，文字不透明可读） -->
+        <Grid Grid.Row="2">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+            <TextBlock Text="卡片透明度"
+                       VerticalAlignment="Center"
+                       Foreground="{StaticResource TextSecondaryBrush}"
+                       FontSize="{StaticResource FontSizeSmall}"
+                       Margin="0,0,10,0" />
+            <Slider x:Name="CoverOpacitySlider"
+                    Grid.Column="1"
+                    Minimum="50"
+                    Maximum="95"
+                    TickFrequency="5"
+                    IsSnapToTickEnabled="True"
+                    AutomationProperties.AutomationId="CoverOpacitySlider"
+                    VerticalAlignment="Center"
+                    ValueChanged="OnCoverOpacityChanged" />
+            <TextBlock x:Name="CoverOpacityValue"
+                       Grid.Column="2"
+                       AutomationProperties.AutomationId="CoverOpacityValue"
+                       MinWidth="44"
+                       TextAlignment="Right"
+                       VerticalAlignment="Center"
+                       Foreground="{StaticResource TextSecondaryBrush}"
+                       FontSize="{StaticResource FontSizeSmall}"
+                       Margin="10,0,0,0" />
+        </Grid>
+
+        <!-- 缩放/操作提示 -->
+        <TextBlock x:Name="CoverZoomText"
+                   Grid.Row="3"
+                   AutomationProperties.AutomationId="CoverZoomText"
+                   Margin="0,8,0,0"
+                   Foreground="{StaticResource TextSecondaryBrush}"
+                   FontSize="{StaticResource FontSizeSmall}"
+                   Text="缩放 100% · 拖动图片平移 / 拖角等比例缩放" />
+
+        <!-- 按钮行 -->
+        <StackPanel Grid.Row="4"
+                    Orientation="Horizontal"
+                    HorizontalAlignment="Right"
+                    Margin="0,12,0,0">
+            <Button x:Name="CancelButton"
+                    Content="取消"
+                    Padding="18,6"
+                    AutomationProperties.AutomationId="BtnCoverCancel"
+                    TabIndex="90"
+                    Click="OnCancelClick" />
+            <Button x:Name="SaveButton"
+                    Content="保存"
+                    Padding="18,6"
+                    Margin="10,0,0,0"
+                    AutomationProperties.AutomationId="BtnCoverSave"
+                    TabIndex="91"
+                    Click="OnSaveClick" />
+        </StackPanel>
+
+        <!-- 自绘提示 Toast（保存结果/错误，非原生 MessageBox） -->
+        <Border x:Name="CoverToast"
+                Grid.Row="4"
+                Background="{StaticResource ToastBackgroundBrush}"
+                CornerRadius="8"
+                Padding="12,8"
+                Margin="0,0,0,0"
+                HorizontalAlignment="Stretch"
+                VerticalAlignment="Center"
+                Visibility="Collapsed"
+                IsHitTestVisible="False">
+            <TextBlock x:Name="CoverToastText"
+                       AutomationProperties.AutomationId="CoverToast"
+                       FontSize="{StaticResource FontSizeSmall}"
+                       TextWrapping="Wrap"
+                       Foreground="{StaticResource TextPrimaryBrush}" />
+        </Border>
+    </Grid>
+</Window>

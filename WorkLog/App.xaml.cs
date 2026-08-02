@@ -272,5 +272,6 @@ public partial class App : Application
         r["InputBackgroundBrush"] = r["InputBackgroundBrushLight"];
         r["ToastBackgroundBrush"] = r["ToastBackgroundBrushLight"];
         r["AcrylicTintBrush"] = r["AcrylicTintLightBrush"];
+        r["WindowBackgroundBrush"] = r["WindowBackgroundBrushLight"];   // todo 25 普通窗口底色
     }
 }
