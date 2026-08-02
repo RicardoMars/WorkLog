@@ -11,7 +11,7 @@
     <AssemblyTitle>WorkLog</AssemblyTitle>
     <Product>WorkLog 工作日志</Product>
     <!-- 版本管理（SemVer 主.次.修订）：Version 为唯一来源，AssemblyVersion/FileVersion/InformationalVersion 显式声明并引用 $(Version) 派生（改 Version 一处即同步全部） -->
-    <Version>0.1.0</Version>
+    <Version>0.2.0</Version>
     <AssemblyVersion>$(Version).0</AssemblyVersion>
     <FileVersion>$(Version).0</FileVersion>
     <InformationalVersion>$(Version)</InformationalVersion>
