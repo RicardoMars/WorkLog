@@ -1,9 +1,9 @@
 ﻿; WorkLog 工作日志 — Inno Setup 安装脚本
 ; 编译：ISCC.exe installer.iss（Inno Setup 6）
-; 产物：installer\output\WorkLogSetup-0.1.0.exe
+; 产物：installer\output\WorkLogSetup-0.2.0.exe
 
 #define MyAppName "WorkLog 工作日志"
-#define MyAppVersion "0.1.0"
+#define MyAppVersion "0.2.0"
 #define MyAppPublisher "RicardoMars"
 #define MyAppExeName "WorkLog.exe"
 #define MyAppIcon "..\WorkLog\Assets\app.ico"
@@ -14,7 +14,9 @@ AppName={#MyAppName}
 AppVersion={#MyAppVersion}
 AppVerName={#MyAppName} {#MyAppVersion}
 AppPublisher={#MyAppPublisher}
-DefaultDirName={autopf}\WorkLog
+; 用户级安装（免管理员）：PrivilegesRequired=lowest + {userpf} 固定装到 %LOCALAPPDATA%\Programs\WorkLog
+PrivilegesRequired=lowest
+DefaultDirName={userpf}\WorkLog
 DefaultGroupName={#MyAppName}
 DisableProgramGroupPage=yes
 OutputBaseFilename=WorkLogSetup-{#MyAppVersion}

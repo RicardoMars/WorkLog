@@ -12,3 +12,6 @@ obj/
 
 # Planning artifacts (never track)
 .omo/
+
+# Installer build output (release asset, never tracked)
+installer/output/
