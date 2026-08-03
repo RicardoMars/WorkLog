@@ -129,6 +129,23 @@
                                 AutomationProperties.AutomationId="BtnLock"
                                 Click="OnLockClick" />
                     </Grid>
+                    <!-- 更新提示条（todo 33 可靠性A）：非侵入——仅检测到新版后由代码
+                         （ShowUpdateBanner）显示，点击打开 GitHub Releases 页；无新版保持
+                         Collapsed 完全不占空间。参与展开/收起（ContentElements：收起态折叠、
+                         展开态随内容淡入）。 -->
+                    <Button x:Name="UpdateBanner"
+                            AutomationProperties.AutomationId="UpdateBanner"
+                            Visibility="Collapsed"
+                            Margin="0,8,0,0"
+                            Padding="8,4"
+                            HorizontalAlignment="Stretch"
+                            HorizontalContentAlignment="Center"
+                            Background="#334C9EFF"
+                            Foreground="{StaticResource AccentBrush}"
+                            FontSize="{StaticResource FontSizeSmall}"
+                            FontWeight="SemiBold"
+                            Cursor="Hand"
+                            Click="OnUpdateBannerClick" />
                     <!-- 内容区：今日条目列表（滚动）/ 空态提示 -->
                     <Border x:Name="ContentZone"
                             MinHeight="170"

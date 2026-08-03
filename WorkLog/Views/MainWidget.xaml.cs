@@ -1,4 +1,5 @@
 using System.ComponentModel;
+using System.Diagnostics;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
@@ -58,6 +59,18 @@ public partial class MainWidget : Window
     private DateTime _lastInteractionAt;
     private bool _allowDirectClose;
 
+    // ---- 更新提示条（todo 33 可靠性A）----
+    /// <summary>GitHub Releases 页兜底地址（响应缺 html_url 时用于打开浏览器）。</summary>
+    private const string DefaultUpdateReleaseUrl = "https://github.com/RicardoMars/WorkLog/releases";
+    /// <summary>更新提示条是否已显示（检测到新版后置位；SetContentVisibility 展开时
+    /// 据此恢复可见——无新版时提示条永远 Collapsed、不占空间）。</summary>
+    private bool _bannerShown;
+    /// <summary>收起态收到新版提示的待重测标记：下一轮展开链阶段 2（内容可见后）重测
+    /// 含提示条的展开高度并应用，避免提示条把底行内容挤出窗口。</summary>
+    private bool _bannerHeightPending;
+    /// <summary>提示条点击打开的 GitHub Releases 页 URL。</summary>
+    private string _updateReleaseUrl = DefaultUpdateReleaseUrl;
+
     // ---- 展开/收起双状态（todo 11）----
     private double _expandedHeight;      // 展开态窗口高度（内容自然高，RefreshAll/OnLoaded 后缓存）
     private double _collapsedHeight;     // 收起态窗口高度（标题行 + 上下 32px 投影空间）
@@ -88,8 +101,8 @@ public partial class MainWidget : Window
     /// <summary>动画期间投影是否已临时移除（todo 19）：保证移除/恢复各只生效一次。</summary>
     private bool _shadowRemoved;
     private UIElement[]? _contentElements;
-    /// <summary>内容区四元素（淡出/淡入/显隐统一处理）。</summary>
-    private UIElement[] ContentElements => _contentElements ??= new UIElement[] { ContentZone, StatsText, InputBox, ButtonsRow };
+    /// <summary>内容区五元素（淡出/淡入/显隐统一处理；含更新提示条 todo 33）。</summary>
+    private UIElement[] ContentElements => _contentElements ??= new UIElement[] { ContentZone, StatsText, InputBox, ButtonsRow, UpdateBanner };
 
     /// <summary>
     /// 收起态背景顶部过渡色（todo 18）：构造时从 CardBackground.Apply 的 out 参数取得
@@ -380,6 +393,13 @@ public partial class MainWidget : Window
             // 阶段 2：内容区一次性布局 + 60ms 淡入。
             _animStage = AnimStage.ExpandFadeIn;
             SetContentVisibility(true);
+            // todo 33：收起态收到的更新提示，此刻内容与提示条已可见——重测含提示条的
+            // 展开高度并应用（否则提示条会把底行内容挤出窗口）。
+            if (_bannerHeightPending)
+            {
+                _bannerHeightPending = false;
+                CacheExpandedHeight();
+            }
             TitleText.Text = _fullTitle;
             AnimateContentOpacity(0, 1, ContentFadeMilliseconds, () =>
             {
@@ -557,7 +577,9 @@ public partial class MainWidget : Window
         ListScroll.VerticalScrollBarVisibility = ScrollBarVisibility.Auto;
     }
 
-    /// <summary>内容区（列表/统计/输入框/按钮行）显隐；标题行始终保留（收起态拖动区）。</summary>
+    /// <summary>内容区（列表/统计/输入框/按钮行）显隐；标题行始终保留（收起态拖动区）。
+    /// 更新提示条（todo 33）单独按 _bannerShown 门控：仅检测到新版后随内容展开可见，
+    /// 无新版保持 Collapsed（不占空间、不影响展开高度缓存）。</summary>
     private void SetContentVisibility(bool visible)
     {
         var v = visible ? Visibility.Visible : Visibility.Collapsed;
@@ -565,6 +587,55 @@ public partial class MainWidget : Window
         StatsText.Visibility = v;
         InputBox.Visibility = v;
         ButtonsRow.Visibility = v;
+        UpdateBanner.Visibility = visible && _bannerShown ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    // ---------------- 更新提示条（todo 33 可靠性A） ----------------
+
+    /// <summary>
+    /// 显示非侵入更新提示条：标题行下方细提示条"✨ 发现新版本 vX.Y.Z · 点击下载"，点击用
+    /// 系统默认浏览器打开 GitHub Releases 页。由 App 后台更新检查完成后经 Dispatcher 调用；
+    /// 无新版/网络失败时从不调用。当前收起态则标记待显示——下一轮展开自动可见（含高度重测）。
+    /// </summary>
+    public void ShowUpdateBanner(string? latestVersion, string? releaseUrl)
+    {
+        if (_bannerShown)
+        {
+            return;   // 只显示一次（单次会话内重复检查不重复提示）
+        }
+        _bannerShown = true;
+        _updateReleaseUrl = string.IsNullOrWhiteSpace(releaseUrl) ? DefaultUpdateReleaseUrl : releaseUrl;
+        UpdateBanner.Content = $"✨ 发现新版本 {latestVersion ?? ""} · 点击下载";
+        if (_isExpanded && _animStage == AnimStage.None)
+        {
+            UpdateBanner.Visibility = Visibility.Visible;
+            CacheExpandedHeight();   // 重测含提示条的自然高并应用（防内容被滚动裁切）
+        }
+        else if (_isExpanded)
+        {
+            // 展开动画进行中：先显示，高度由链阶段 2 的 _bannerHeightPending 路径重测收尾。
+            UpdateBanner.Visibility = Visibility.Visible;
+            _bannerHeightPending = true;
+        }
+        else
+        {
+            // 收起态：提示条随内容折叠隐藏（SetContentVisibility 按 _bannerShown 恢复），
+            // 展开高度留给下一轮展开链阶段 2 重测。
+            _bannerHeightPending = true;
+        }
+    }
+
+    /// <summary>点击更新提示条 → 系统默认浏览器打开 GitHub Releases 页（失败静默）。</summary>
+    private void OnUpdateBannerClick(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            Process.Start(new ProcessStartInfo(_updateReleaseUrl) { UseShellExecute = true });
+        }
+        catch
+        {
+            // 打开浏览器失败（无默认浏览器/策略限制）：提示条已足够非侵入，静默即可。
+        }
     }
 
     /// <summary>

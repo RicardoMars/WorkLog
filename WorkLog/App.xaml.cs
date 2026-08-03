@@ -62,8 +62,52 @@ public partial class App : Application
         _tray = new TrayService(settingsService);
 
         // MainWidget（StartupUri）在 OnStartup 返回后才创建：等 ApplicationIdle 时
-        // 其 hWnd 已就绪（SourceInitialized 已触发），再注册全局热键。
+        // 其 hWnd 已就绪（SourceInitialized 已触发），再注册全局热键 + 排定静默更新检查。
         Dispatcher.BeginInvoke(RegisterHotkeyWhenReady, DispatcherPriority.ApplicationIdle);
+        Dispatcher.BeginInvoke(ScheduleUpdateCheck, DispatcherPriority.ApplicationIdle);
+    }
+
+    /// <summary>
+    /// 静默更新检查（todo 33 可靠性A）：ApplicationIdle 后延迟 3s 在后台线程执行
+    /// （不阻塞启动、不抢启动期网络资源），有新版才经 Dispatcher 回 UI 线程显示
+    /// 非侵入提示条；无新版/网络失败/限流/解析失败完全静默，任何异常都绝不影响
+    /// 应用其他功能、绝不崩溃。
+    /// </summary>
+    private void ScheduleUpdateCheck()
+    {
+        _ = Task.Run(CheckForUpdateAfterDelayAsync);
+    }
+
+    private static async Task CheckForUpdateAfterDelayAsync()
+    {
+        try
+        {
+            await Task.Delay(TimeSpan.FromSeconds(3)).ConfigureAwait(false);
+            var (updateAvailable, latestVersion, releaseUrl) = await UpdateChecker.CheckAsync().ConfigureAwait(false);
+            if (!updateAvailable)
+            {
+                return;   // 无新版/网络失败/限流：完全静默
+            }
+            try
+            {
+                // BeginInvoke 返回可等待的 DispatcherOperation：fire-and-forget，丢弃结果。
+                _ = Application.Current.Dispatcher.BeginInvoke(() =>
+                {
+                    if (Application.Current.MainWindow is MainWidget widget)
+                    {
+                        widget.ShowUpdateBanner(latestVersion, releaseUrl);
+                    }
+                });
+            }
+            catch
+            {
+                // 应用正在退出、Dispatcher 已关闭：丢弃本次提示。
+            }
+        }
+        catch
+        {
+            // 更新检查任何异常都必须静默（网络失败绝不崩溃）。
+        }
     }
 
     /// <summary>
