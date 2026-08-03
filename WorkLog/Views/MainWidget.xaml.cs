@@ -605,7 +605,28 @@ public partial class MainWidget : Window
         }
         _bannerShown = true;
         _updateReleaseUrl = string.IsNullOrWhiteSpace(releaseUrl) ? DefaultUpdateReleaseUrl : releaseUrl;
-        UpdateBanner.Content = $"✨ 发现新版本 {latestVersion ?? ""} · 点击下载";
+        ShowBanner($"✨ 发现新版本 {latestVersion ?? ""} · 点击下载");
+    }
+
+    /// <summary>
+    /// 数据库损坏提示（todo 35 可靠性C）：启动时 DbIntegrity 检测到坏库并已备份重建后，
+    /// 由 App 经 Dispatcher 调用。复用更新提示条元素（与更新提示互斥显示，损坏提示优先
+    /// ——更严重的信息先到先占位）；不可点击（无跳转目标）。收起态同样标记待显示。
+    /// </summary>
+    public void ShowCorruptionNotice()
+    {
+        _bannerShown = true;                       // 占住提示条（更新提示不再显示）
+        _updateReleaseUrl = "";                    // 损坏提示无跳转目标：点击无操作
+        ShowBanner($"⚠ {DbIntegrity.CorruptionMessage}");
+    }
+
+    /// <summary>
+    /// 提示条显示公共路径：内容可见且无动画 → 直接显示并重测高度；展开动画进行中 →
+    /// 立即显示 + 标记链阶段 2 重测；收起态 → 仅标记待显示（下一轮展开自动可见）。
+    /// </summary>
+    private void ShowBanner(string text)
+    {
+        UpdateBanner.Content = text;
         if (_isExpanded && _animStage == AnimStage.None)
         {
             UpdateBanner.Visibility = Visibility.Visible;
@@ -625,9 +646,14 @@ public partial class MainWidget : Window
         }
     }
 
-    /// <summary>点击更新提示条 → 系统默认浏览器打开 GitHub Releases 页（失败静默）。</summary>
+    /// <summary>点击更新提示条 → 系统默认浏览器打开 GitHub Releases 页（失败静默）；
+    /// 损坏提示（_updateReleaseUrl 为空）点击无操作。</summary>
     private void OnUpdateBannerClick(object sender, RoutedEventArgs e)
     {
+        if (string.IsNullOrWhiteSpace(_updateReleaseUrl))
+        {
+            return;   // 损坏提示条不可点击
+        }
         try
         {
             Process.Start(new ProcessStartInfo(_updateReleaseUrl) { UseShellExecute = true });

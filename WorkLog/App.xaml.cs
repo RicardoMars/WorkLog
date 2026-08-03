@@ -27,6 +27,9 @@ public partial class App : Application
     private EventWaitHandle? _showSignal;
     private TrayService? _tray;
     private HotkeyService? _hotkey;
+    /// <summary>todo 35 可靠性C：启动校验检测到坏库并已重建——ApplicationIdle 时经
+    /// MainWidget 显示非侵入提示（便签尚在 base.OnStartup 创建，需先记下标记）。</summary>
+    private bool _corruptionNoticed;
 
     protected override void OnStartup(StartupEventArgs e)
     {
@@ -53,6 +56,16 @@ public partial class App : Application
         var settings = settingsService.Load();
         ApplyTheme(settings.Theme);
 
+        // todo 35 可靠性C：数据库完整性校验（必须在 base.OnStartup 之前——损坏库会让
+        // MainWidget 构造 EntryStore 建表/首次查询崩溃）。损坏 → 坏档改名备份 .corrupt-*
+        // + 重建新库 + 记录标记（提示条在便签就绪后显示）；库完好/文件缺失零副作用。
+        // CheckAndRepair 内部全程容错：任何失败静默返回，绝不拖垮启动流程。
+        var integrity = DbIntegrity.CheckAndRepair(settings.ResolveDbPath());
+        if (integrity.Repaired)
+        {
+            _corruptionNoticed = true;
+        }
+
         base.OnStartup(e);
         ShutdownMode = ShutdownMode.OnExplicitShutdown;
 
@@ -64,10 +77,28 @@ public partial class App : Application
         // MainWidget（StartupUri）在 OnStartup 返回后才创建：等 ApplicationIdle 时
         // 其 hWnd 已就绪（SourceInitialized 已触发），再注册全局热键 + 排定静默更新检查。
         Dispatcher.BeginInvoke(RegisterHotkeyWhenReady, DispatcherPriority.ApplicationIdle);
+        Dispatcher.BeginInvoke(ShowCorruptionNoticeIfNeeded, DispatcherPriority.ApplicationIdle);
         Dispatcher.BeginInvoke(ScheduleUpdateCheck, DispatcherPriority.ApplicationIdle);
         // todo 34 可靠性B：启动即自动备份（同步复制毫秒级；任何失败 BackupService 内部
         // 静默兜底，绝不影响启动流程）。
         Dispatcher.BeginInvoke(RunAutoBackup, DispatcherPriority.ApplicationIdle);
+    }
+
+    /// <summary>
+    /// 数据库损坏提示（todo 35 可靠性C）：启动校验已重建坏库 → 便签就绪后显示非侵入提示条
+    /// "检测到数据文件异常，已备份坏档并重建，近期数据可能丢失"（复用 UpdateBanner 元素）。
+    /// 便签缺失（极端时序）则静默丢弃——提示是尽力而为，绝不因此抛异常。
+    /// </summary>
+    private void ShowCorruptionNoticeIfNeeded()
+    {
+        if (!_corruptionNoticed)
+        {
+            return;
+        }
+        if (Application.Current.MainWindow is MainWidget widget)
+        {
+            widget.ShowCorruptionNotice();
+        }
     }
 
     /// <summary>
