@@ -138,6 +138,19 @@ public sealed class SettingsService
     /// <summary>cover 平移偏移钳制（todo 24）：NaN 回退 0，越界钳制进 [-1,1]。</summary>
     private static double ClampOffset(double v) => double.IsNaN(v) ? 0 : Math.Clamp(v, -1, 1);
 
+    /// <summary>历史 mojibake 标题检测（todo 32）：早期版本经 GBK 管道写 settings.json，
+    /// widgetTitle 可能变成含 U+FFFD 替换字符的串（本机实测："📋 " 后跟一串替换符）或
+    /// "📋 宸ヤ綔鏃ュ織"（"工作日志" 的 UTF-8→GBK 误码序列）；此类值一律回退默认标题，
+    /// 正常的自定义标题（无 U+FFFD、无该误码序列）不受影响。</summary>
+    private static bool IsGarbledTitle(string title)
+    {
+        if (title.Contains('\uFFFD'))
+        {
+            return true;
+        }
+        return title.Contains("宸ヤ綔鏃ュ織", StringComparison.Ordinal);
+    }
+
     public SettingsService(string filePath)
     {
         _filePath = filePath;
@@ -166,7 +179,7 @@ public sealed class SettingsService
                     {
                         parsed.Theme = DefaultTheme;
                     }
-                    if (string.IsNullOrWhiteSpace(parsed.WidgetTitle))
+                    if (string.IsNullOrWhiteSpace(parsed.WidgetTitle) || IsGarbledTitle(parsed.WidgetTitle))
                     {
                         parsed.WidgetTitle = DefaultWidgetTitle;
                     }

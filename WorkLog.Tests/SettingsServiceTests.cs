@@ -272,6 +272,71 @@ public class SettingsServiceTests
         }
     }
 
+    // ---------------- mojibake 标题回退（todo 32：GBK 管道写入的历史乱码） ----------------
+
+    [Fact]
+    public void Load_TitleWithReplacementChars_FallsBackToDefault()
+    {
+        var dir = NewTempDir();
+        Directory.CreateDirectory(dir);
+        try
+        {
+            var path = Path.Combine(dir, "settings.json");
+            // 历史 mojibake（本机实测）：📋 后跟一串 U+FFFD 替换字符 + 残留符
+            File.WriteAllText(path, "{ \"widgetTitle\": \"\uD83D\uDCCB \uFFFD\uFFFD\uFFFD\uFFFD\uFFFD\uFFFD\" }");
+            var service = new SettingsService(path);
+
+            var settings = service.Load();
+
+            Assert.Equal("📋 工作日志", settings.WidgetTitle);   // 含替换字符 → 回退默认（todo 32）
+        }
+        finally
+        {
+            Directory.Delete(dir, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void Load_TitleWithGbKMisDecodeSequence_FallsBackToDefault()
+    {
+        var dir = NewTempDir();
+        Directory.CreateDirectory(dir);
+        try
+        {
+            var path = Path.Combine(dir, "settings.json");
+            // "工作日志" 的 UTF-8→GBK 误码序列（另一台机器的历史形态）
+            File.WriteAllText(path, "{ \"widgetTitle\": \"📋 宸ヤ綔鏃ュ織\" }");
+            var service = new SettingsService(path);
+
+            var settings = service.Load();
+
+            Assert.Equal("📋 工作日志", settings.WidgetTitle);   // GBK 误码序列 → 回退默认（todo 32）
+        }
+        finally
+        {
+            Directory.Delete(dir, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void Load_CustomTitleWithoutDefaultPrefix_IsPreserved()
+    {
+        var dir = NewTempDir();
+        Directory.CreateDirectory(dir);
+        try
+        {
+            var path = Path.Combine(dir, "settings.json");
+            // 正常自定义标题（无 📋 前缀、无 U+FFFD）不得被误判为 mojibake（todo 32）
+            File.WriteAllText(path, "{ \"widgetTitle\": \"我的工作日志\" }");
+
+            Assert.Equal("我的工作日志", new SettingsService(path).Load().WidgetTitle);
+        }
+        finally
+        {
+            Directory.Delete(dir, recursive: true);
+        }
+    }
+
     // ---------------- ResolveDbPath（todo 15：数据库路径解析） ----------------
 
     [Fact]
