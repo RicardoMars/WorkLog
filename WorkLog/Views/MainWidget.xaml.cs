@@ -293,8 +293,10 @@ public partial class MainWidget : Window
             _collapseTimer.Stop();
             return;
         }
-        // 启动前检查：正在输入（键盘焦点在输入框内）时，即使鼠标移出也不启动收起。
-        if (InputBox.IsKeyboardFocusWithin)
+        // 启动前检查：正在输入（输入框有内容）时，即使鼠标移出也不启动收起。
+        // todo 28：守卫从"输入框持有键盘焦点"改为"输入框文本非空"——回车保存后
+        // 输入框已清空，用户移开鼠标即可正常收起（焦点在输入框内不等于正在输入）。
+        if (!string.IsNullOrWhiteSpace(InputBox.Text))
         {
             _collapseTimer.Stop();
             return;
@@ -307,8 +309,9 @@ public partial class MainWidget : Window
     private void OnCollapseTimerTick()
     {
         _collapseTimer.Stop();
-        // 触发时再检查一次：延时期间用户可能已把键盘焦点切回输入框（如键盘导航）。
-        if (!_settings.AutoCollapse || InputBox.IsKeyboardFocusWithin || !IsVisible)
+        // 触发时再检查一次：延时期间用户可能已重新开始输入（输入框有内容 = 正在输入）。
+        // todo 28：守卫改为文本非空，回车保存后输入框已清空 → 允许收起。
+        if (!_settings.AutoCollapse || !string.IsNullOrWhiteSpace(InputBox.Text) || !IsVisible)
         {
             return;
         }
