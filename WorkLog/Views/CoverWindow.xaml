@@ -2,8 +2,8 @@
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         Title="Cover 背景设置"
-        Width="420"
-        Height="610"
+        Width="480"
+        Height="720"
         WindowStyle="SingleBorderWindow"
         ShowInTaskbar="True"
         ResizeMode="CanResize"
@@ -23,90 +23,60 @@
 
         <!-- 预览标题 -->
         <TextBlock Grid.Row="0"
-                   Text="便签预览（完整外观 · 图片在文字之下）"
+                   Text="便签预览：完整图片 + 取景框（拖动图片 / 滚轮缩放，框内 = 保存后显示区域）"
                    FontSize="{StaticResource FontSizeSmall}"
                    Foreground="{StaticResource TextSecondaryBrush}" />
 
-        <!-- 预览区（核心）：模拟便签卡片完整样子（340×412）。
-             结构自底向上 = 图片层（cover 渲染）→ 黑色遮罩（CardOpacity）→ 文字占位层
-             （示意"图片在文字下"，与实际便签一致）；最上为交互层（拖图片平移 + 四角手柄缩放）。 -->
-        <Border x:Name="PreviewCard"
+        <!-- 预览舞台（todo 30 仿 QQ 聊天背景）：整张图片等比显示在舞台上（不裁剪、
+             超出取景框的部分也可见，仅被舞台边界裁剪）；中间叠加模拟便签卡的取景框
+             （规范 274×438 = 便签展开最大卡片 276×440 减去 1px 描边），框内 = 保存后
+             便签实际显示区域；框外压暗遮罩（框内醒目、框外仍可见）。
+             交互：拖动整张图片平移（取景框不动）+ 滚轮缩放（以取景框中心为锚）。 -->
+        <Border x:Name="CoverStage"
                 Grid.Row="1"
-                Width="340"
-                Height="412"
                 Margin="0,10,0,10"
-                HorizontalAlignment="Center"
-                VerticalAlignment="Center"
-                CornerRadius="14"
+                Background="#FF171B22"
                 BorderBrush="{StaticResource CardBorderBrush}"
                 BorderThickness="1"
-                Effect="{StaticResource CardShadowEffect}"
-                AutomationProperties.AutomationId="CoverPreviewCard">
-            <Grid>
-                <Border x:Name="CardImageLayer"
-                        CornerRadius="13"
-                        ClipToBounds="True" />
-                <Border x:Name="CardShadeLayer"
-                        CornerRadius="13" />
-                <StackPanel Margin="18,16,18,0"
-                            IsHitTestVisible="False">
-                    <TextBlock x:Name="PreviewTitle"
-                               FontSize="{StaticResource FontSizeTitle}"
-                               FontWeight="SemiBold"
-                               Foreground="#D9FFFFFF" />
-                    <TextBlock Text="09:00 完成需求评审"
-                               Margin="0,14,0,0"
-                               Foreground="#A6FFFFFF" />
-                    <TextBlock Text="10:30 回复工作邮件"
-                               Margin="0,8,0,0"
-                               Foreground="#A6FFFFFF" />
-                    <TextBlock Text="14:00 整理周报素材"
-                               Margin="0,8,0,0"
-                               Foreground="#A6FFFFFF" />
-                    <TextBlock Text="16:20 同步项目进度"
-                               Margin="0,8,0,0"
-                               Foreground="#A6FFFFFF" />
-                </StackPanel>
-                <Canvas x:Name="PreviewOverlay"
-                        Background="Transparent"
-                        Cursor="SizeAll"
-                        MouseLeftButtonDown="OnPreviewMouseDown"
-                        MouseMove="OnPreviewMouseMove"
-                        MouseLeftButtonUp="OnPreviewMouseUp">
-                    <Border x:Name="HandleTL"
-                            Width="12"
-                            Height="12"
-                            Background="White"
-                            BorderBrush="#FF4C9EFF"
-                            BorderThickness="1"
-                            CornerRadius="2"
-                            AutomationProperties.AutomationId="CoverHandleTL" />
-                    <Border x:Name="HandleTR"
-                            Width="12"
-                            Height="12"
-                            Background="White"
-                            BorderBrush="#FF4C9EFF"
-                            BorderThickness="1"
-                            CornerRadius="2"
-                            AutomationProperties.AutomationId="CoverHandleTR" />
-                    <Border x:Name="HandleBL"
-                            Width="12"
-                            Height="12"
-                            Background="White"
-                            BorderBrush="#FF4C9EFF"
-                            BorderThickness="1"
-                            CornerRadius="2"
-                            AutomationProperties.AutomationId="CoverHandleBL" />
-                    <Border x:Name="HandleBR"
-                            Width="12"
-                            Height="12"
-                            Background="White"
-                            BorderBrush="#FF4C9EFF"
-                            BorderThickness="1"
-                            CornerRadius="2"
-                            AutomationProperties.AutomationId="CoverHandleBR" />
-                </Canvas>
-            </Grid>
+                CornerRadius="8"
+                ClipToBounds="True"
+                SizeChanged="OnStageSizeChanged"
+                AutomationProperties.AutomationId="CoverStage">
+            <Canvas x:Name="CoverImageCanvas"
+                    Background="Transparent"
+                    Cursor="SizeAll"
+                    MouseLeftButtonDown="OnPreviewMouseDown"
+                    MouseMove="OnPreviewMouseMove"
+                    MouseLeftButtonUp="OnPreviewMouseUp"
+                    MouseWheel="OnPreviewMouseWheel">
+                <!-- 图片层：完整图片，宽高与位置由代码按 offset/zoom 摆放（Stretch=Fill 等比如一） -->
+                <Image x:Name="CoverImage"
+                       Stretch="Fill"
+                       RenderOptions.BitmapScalingMode="HighQuality" />
+                <!-- 框内遮罩（与 CardBackground.Apply 同一公式：min(25%, 1-CardOpacity)） -->
+                <Rectangle x:Name="FrameShade"
+                           Fill="Black"
+                           RadiusX="13"
+                           RadiusY="13" />
+                <!-- 框外压暗（QQ 风格：取景框外图片仍可见但变暗） -->
+                <Rectangle x:Name="DimL" Fill="Black" />
+                <Rectangle x:Name="DimR" Fill="Black" />
+                <Rectangle x:Name="DimT" Fill="Black" />
+                <Rectangle x:Name="DimB" Fill="Black" />
+                <!-- 取景框：模拟便签卡描边（半透明强调色 + 圆角），不拦截鼠标 -->
+                <Border x:Name="CoverFrame"
+                        CornerRadius="14"
+                        BorderBrush="#E64C9EFF"
+                        BorderThickness="2"
+                        IsHitTestVisible="False"
+                        AutomationProperties.AutomationId="CoverFrame" />
+                <TextBlock x:Name="CoverHint"
+                           Text="未设置背景图片"
+                           FontSize="{StaticResource FontSizeSmall}"
+                           Foreground="#66FFFFFF"
+                           IsHitTestVisible="False"
+                           Visibility="Collapsed" />
+            </Canvas>
         </Border>
 
         <!-- 卡片/背景透明度（与 CardOpacity 一致，50%~95%，文字不透明可读） -->
@@ -148,7 +118,7 @@
                    Margin="0,8,0,0"
                    Foreground="{StaticResource TextSecondaryBrush}"
                    FontSize="{StaticResource FontSizeSmall}"
-                   Text="缩放 100% · 拖动图片平移 / 拖角等比例缩放" />
+                   Text="缩放 100% · 滚轮缩放 / 拖动图片平移" />
 
         <!-- 按钮行 -->
         <StackPanel Grid.Row="4"
