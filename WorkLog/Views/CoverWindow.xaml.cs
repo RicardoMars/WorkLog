@@ -38,6 +38,8 @@ public partial class CoverWindow : Window
 
     private readonly SettingsService _settingsService;
     private readonly SettingsData _data;
+    /// <summary>仅用于级联定位的锚窗口（todo 29）：不设 Owner 关系，定位仍以设置窗口为基准。</summary>
+    private readonly Window? _anchor;
     private BitmapImage? _bitmap;              // 预览图（null = 无图，预览区留空）
     private DispatcherTimer? _toastTimer;
 
@@ -52,11 +54,12 @@ public partial class CoverWindow : Window
     private double _startVhn;
     private Point _zoomCenter;                 // 缩放锚点（画布坐标，= 预览卡中心）
 
-    private CoverWindow(SettingsData data, SettingsService service)
+    private CoverWindow(SettingsData data, SettingsService service, Window? anchor)
     {
         InitializeComponent();
         _data = data;
         _settingsService = service;
+        _anchor = anchor;
         _bitmap = CardBackground.TryLoadImage(_data.BackgroundImagePath ?? string.Empty);
         PreviewTitle.Text = _data.WidgetTitle;
         // 显式同步滑块与百分比文本：若配置值恰为 Minimum，ValueChanged 不触发。
@@ -66,18 +69,20 @@ public partial class CoverWindow : Window
     }
 
     /// <summary>
-    /// 打开 CoverWindow（单例）：Owner=设置窗口（普通窗口样式，随设置窗口关闭）；
+    /// 打开 CoverWindow（单例）：**不设 Owner 关系**（todo 29——独立顶层窗口，
+    /// 不再随设置/主窗口的 HWND_BOTTOM 钉底被压底）；anchor 仅用于级联定位
+    /// （打开位置 = 设置窗口 + Step*_active，WindowStartupLocation=Manual）。
     /// 复用设置窗口的 SettingsData 草稿——用户在设置窗口改了图/透明度但未保存时，
     /// 预览反映的正是用户将要保存的内容。
     /// </summary>
-    public static void Open(Window owner, SettingsData data, SettingsService service)
+    public static void Open(Window anchor, SettingsData data, SettingsService service)
     {
         if (_instance is { IsVisible: true })
         {
             _instance.Activate();
             return;
         }
-        _instance = new CoverWindow(data, service) { Owner = owner };
+        _instance = new CoverWindow(data, service, anchor);
         _instance.Show();
     }
 
@@ -90,14 +95,28 @@ public partial class CoverWindow : Window
         TitleBarTheme.ActivateToForeground(this);
     }
 
-    /// <summary>todo 26：标题栏颜色跟随应用内主题（深/浅），而非 Windows 系统主题。</summary>
+    /// <summary>todo 26：标题栏颜色跟随应用内主题（深/浅），而非 Windows 系统主题。
+    /// todo 29：独立顶层窗口（无 Owner）——级联定位以锚窗口（设置窗口）为基准。</summary>
     protected override void OnSourceInitialized(EventArgs e)
     {
         base.OnSourceInitialized(e);
+        if (_anchor is not null)
+        {
+            var (x, y) = WindowCascade.Next(_anchor, Width, Height);
+            Left = x;
+            Top = y;
+        }
         // 主题取当前已生效设置（_data 可能是设置窗口的未保存草稿，主题只随重启生效，
         // 因此磁盘上的 settings 才是本进程实际应用的主题）。
         var theme = _settingsService.Load().Theme;
         TitleBarTheme.Apply(this, !string.Equals(theme, "light", StringComparison.OrdinalIgnoreCase));
+    }
+
+    /// <summary>关闭即递减级联计数（todo 29）：与 SettingsWindow/SummaryWindow 同一约定。</summary>
+    protected override void OnClosed(EventArgs e)
+    {
+        WindowCascade.Release();
+        base.OnClosed(e);
     }
 
     private void OnPreviewKeyDown(object sender, KeyEventArgs e)

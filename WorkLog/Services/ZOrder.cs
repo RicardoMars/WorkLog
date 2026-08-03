@@ -43,6 +43,28 @@ public static class ZOrder
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
     private static extern int GetClassName(IntPtr hWnd, StringBuilder lpClassName, int nMaxCount);
 
+    [DllImport("user32.dll")]
+    private static extern bool GetCursorPos(out POINT lpPoint);
+
+    [DllImport("user32.dll")]
+    private static extern bool GetWindowRect(IntPtr hWnd, out RECT lpRect);
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct POINT
+    {
+        public int X;
+        public int Y;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct RECT
+    {
+        public int Left;
+        public int Top;
+        public int Right;
+        public int Bottom;
+    }
+
     private const uint GW_HWNDPREV = 3;
     private const int HwndTop = 0;
 
@@ -113,6 +135,26 @@ public static class ZOrder
         if (desktop == IntPtr.Zero)
             return true;   // no desktop layer → nothing to heal
         return GetWindow(desktop, GW_HWNDPREV) == hwnd;
+    }
+
+    /// <summary>
+    /// True when the cursor currently sits inside the window's screen rectangle.
+    /// Hardware truth (GetCursorPos/GetWindowRect), never stuck by the focus
+    /// hand-off quirks of remote sessions (where IsActive/IsKeyboardFocusWithin
+    /// can remain true forever). Used by the widget's z-order health timer to
+    /// leave the window alone while the user is hovering/reading it.
+    /// </summary>
+    public static bool IsCursorInside(IntPtr hwnd)
+    {
+        if (hwnd == IntPtr.Zero)
+        {
+            return false;
+        }
+        if (!GetCursorPos(out var pt) || !GetWindowRect(hwnd, out var rect))
+        {
+            return false;
+        }
+        return pt.X >= rect.Left && pt.X <= rect.Right && pt.Y >= rect.Top && pt.Y <= rect.Bottom;
     }
 
     /// <summary>

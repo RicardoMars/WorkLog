@@ -37,6 +37,11 @@ public partial class MainWidget : Window
     private const double ContentFadeMilliseconds = 60;
     /// <summary>鼠标移出后到收起的延时（ms）。</summary>
     private const double CollapseDelayMilliseconds = 800;
+    /// <summary>z 序自愈的空闲守卫时长（todo 29）：距上次真实输入超过该时长才允许
+    /// 定时器重钉。打字/拖动会逐次刷新 _lastInteractionAt（见构造器），正在输入中
+    /// 绝不被打断；此值从 60s 收紧到 10s——旧值下"用户点过便签后失焦未重钉"的
+    /// 异常置顶要等最多 60s 才自愈，用户感知为"时而显示在最顶层"。</summary>
+    private static readonly TimeSpan HealthRepinIdle = TimeSpan.FromSeconds(10);
 
     private readonly SettingsService _settingsService = new();
     private readonly SettingsData _settings;
@@ -96,7 +101,8 @@ public partial class MainWidget : Window
 
     /// <summary>
     /// SummaryWindow 共享单例（托盘与便签共用同一窗口实例）：由 MainWidget.OpenSummary 与
-    /// TrayService.OpenSummary 读写；Owner/SelectedTab 由各调用方设置。窗口关闭后引用
+    /// TrayService.OpenSummary 读写；PositionAnchor/SelectedTab 由各调用方设置
+    /// （todo 29：不设 Owner，独立顶层窗口，不受本窗口钉底 z 序牵连）。窗口关闭后引用
     /// 保留（IsVisible=false），下次打开时以新实例替换。
     /// </summary>
     public static Window? SharedSummaryWindow { get; set; }
@@ -145,16 +151,16 @@ public partial class MainWidget : Window
         // 失焦即钉底：任何普通窗口抢走激活都会把便签压回桌面底层。
         Deactivated += (_, _) => PinToBottom();
 
-        // 30s 兜底定时器：仅在窗口无键盘焦点且不活跃时钉底（焦点守卫，
-        // 绝不在用户输入中打断——见 OnRepinTick 的守卫条件）。
+        // 30s 兜底定时器：与 2s 健康定时器同一自愈逻辑（todo 29：Deactivated 重钉 +
+        // 定时器兜底保持一致——失焦后必然钉底），守卫见 HealZOrderIfNeeded。
         _repinTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(30) };
         _repinTimer.Tick += (_, _) => OnRepinTick();
         _repinTimer.Start();
 
         // 2s 桌面层健康定时器：Win+D 会把桌面(Progman)抬到 z 序顶部——若此时
-        // 便签本就未激活（Deactivated 不会触发），它会卡在桌面层下方被壁纸盖住。
-        // 该定时器只做廉价检查（便签是否位于桌面层之下），且带与 30s 定时器相同
-        // 的焦点守卫，仅在便签不可见且无用户输入时自愈重钉。
+        // 便签本就未激活（Deactivated 不会触发），它会卡在桌面层下方被壁纸盖住；
+        // 反向异常（远程会话中便签停留在用户点过它的顶层）同样由它自愈。守卫见
+        // HealZOrderIfNeeded（真实输入时间戳 + 光标位置，均不会被远程会话卡死）。
         _desktopHealthTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(2) };
         _desktopHealthTimer.Tick += (_, _) => OnDesktopHealthTick();
         _desktopHealthTimer.Start();
@@ -854,6 +860,8 @@ public partial class MainWidget : Window
     /// 打开 SummaryWindow 并选择对应 Tab（窗口实例单例复用，与 TrayService.OpenSummary
     /// 共用 MainWidget.SharedSummaryWindow）。契约：Views.SummaryWindow 为带无参构造的
     /// Window，暴露 public string SelectedTab { get; set; }（"week"/"month"）。
+    /// todo 29：不设 Owner 关系（独立顶层窗口，不受本窗口 HWND_BOTTOM 钉底牵连）；
+    /// 本窗口仅作级联定位锚点。
     /// </summary>
     private void OpenSummary(string tab)
     {
@@ -862,7 +870,10 @@ public partial class MainWidget : Window
         {
             win = new SummaryWindow();
             SharedSummaryWindow = win;
-            win.Owner = this;
+            if (win is SummaryWindow summary)
+            {
+                summary.PositionAnchor = this;
+            }
             win.Show();
         }
         else
@@ -873,9 +884,9 @@ public partial class MainWidget : Window
             }
             win.Activate();
         }
-        if (win is SummaryWindow summary)
+        if (win is SummaryWindow summary2)
         {
-            summary.SelectedTab = tab;
+            summary2.SelectedTab = tab;
         }
     }
 
@@ -932,34 +943,46 @@ public partial class MainWidget : Window
         }
     }
 
-    /// <summary>30s 兜底重钉：仅在窗口可见、无键盘焦点且不活跃时钉底。</summary>
-    private void OnRepinTick()
-    {
-        if (IsVisible && !IsKeyboardFocusWithin && !IsActive)
-        {
-            PinToBottom();
-        }
-    }
-
     /// <summary>
-    /// 2s 桌面层健康检查：桌面层位置在本环境会漂移（Win+D 把它抬到顶部、普通
-    /// 窗口激活又把它压回底部）——一旦便签不再是"紧贴桌面层之上"，就重钉。
-    /// 焦点守卫 = 用户交互窗口（60s 内有过键盘/鼠标输入视为正在使用便签，
-    /// 绝不在用户输入/拖动中打断）；IsActive/IsKeyboardFocusWithin 在远程会话
-    /// 中可能永久为 true 导致重钉失效，故不用它们做守卫。
+    /// z 序自愈（todo 29：30s 兜底与 2s 桌面健康定时器共用同一逻辑，与 Deactivated
+    /// 重钉保持一致）：便签可见、用户未在便签上活动（10s 无真实输入且光标不在
+    /// 窗口内）时，若便签已不在"紧贴桌面层之上"——被壁纸盖住（Win+D 把 Progman
+    /// 抬到顶部）或**异常浮在普通窗口之上**（远程会话里 WM_ACTIVATE 交接缺失导致
+    /// Deactivated 不触发、便签停留在用户点过它的位置）——就重钉回底。
+    /// 焦点守卫 = 真实输入时间戳 + 光标位置（GetCursorPos 是硬件事实，不会被
+    /// 远程会话的激活状态卡死）：正在输入/拖动/悬停阅读时绝不动 z 序。
     /// </summary>
-    private void OnDesktopHealthTick()
+    private void HealZOrderIfNeeded()
     {
-        if (!IsVisible || DateTime.UtcNow - _lastInteractionAt < TimeSpan.FromSeconds(60))
+        if (!IsVisible)
         {
             return;
         }
         var hwnd = new WindowInteropHelper(this).Handle;
-        if (hwnd != IntPtr.Zero && !ZOrder.IsDirectlyAboveDesktop(hwnd))
+        if (hwnd == IntPtr.Zero)
+        {
+            return;
+        }
+        if (DateTime.UtcNow - _lastInteractionAt < HealthRepinIdle || ZOrder.IsCursorInside(hwnd))
+        {
+            return;
+        }
+        if (!ZOrder.IsDirectlyAboveDesktop(hwnd))
         {
             ZOrder.PinToBottom(hwnd);
         }
     }
+
+    /// <summary>30s 兜底重钉：与 2s 健康定时器同一自愈逻辑（见 HealZOrderIfNeeded）。</summary>
+    private void OnRepinTick() => HealZOrderIfNeeded();
+
+    /// <summary>
+    /// 2s 桌面层健康检查：桌面层位置在本环境会漂移（Win+D 把它抬到顶部、普通
+    /// 窗口激活又把它压回底部）——一旦便签不再是"紧贴桌面层之上"（含被抬顶的
+    /// 异常置顶态），就重钉。守卫见 HealZOrderIfNeeded（真实输入 + 光标位置，
+    /// 远程会话中不被卡死）。
+    /// </summary>
+    private void OnDesktopHealthTick() => HealZOrderIfNeeded();
 
     private void PinToBottom()
     {

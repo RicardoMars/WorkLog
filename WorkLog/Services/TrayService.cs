@@ -109,7 +109,8 @@ public sealed class TrayService : IDisposable
     /// <summary>
     /// 打开 SummaryWindow 并选择对应 Tab（与 MainWidget.OpenSummary 同语义）：
     /// 窗口实例经 MainWidget.SharedSummaryWindow 单例复用（托盘与便签共用同一实例，
-    /// 不各自 new），Owner 设为当前主窗口，SelectedTab 设置即切换并刷新对应 Tab。
+    /// 不各自 new）。todo 29：不设 Owner 关系（独立顶层窗口，不受主窗口 HWND_BOTTOM
+    /// 钉底 z 序牵连被压底）；主窗口仅作级联定位锚点。
     /// </summary>
     private void OpenSummary(string tab)
     {
@@ -118,7 +119,10 @@ public sealed class TrayService : IDisposable
         {
             win = new SummaryWindow();
             MainWidget.SharedSummaryWindow = win;
-            win.Owner = Application.Current.MainWindow;
+            if (win is SummaryWindow summary)
+            {
+                summary.PositionAnchor = Application.Current.MainWindow;
+            }
             win.Show();
         }
         else
@@ -129,9 +133,9 @@ public sealed class TrayService : IDisposable
             }
             win.Activate();
         }
-        if (win is SummaryWindow summary)
+        if (win is SummaryWindow summary2)
         {
-            summary.SelectedTab = tab;
+            summary2.SelectedTab = tab;
         }
     }
 
@@ -153,25 +157,23 @@ public sealed class TrayService : IDisposable
     }
 
     /// <summary>
-    /// 打开设置中心（todo 15）：单例 static 复用（与 SummaryWindow 同一模式），
-    /// Owner=MainWidget。Owner 隐藏时 WPF 会连带隐藏 owned 窗口，故先确保便签可见。
+    /// 打开设置中心（todo 15）：单例 static 复用（与 SummaryWindow 同一模式）。
+    /// todo 29：不设 Owner 关系——设置窗口为独立顶层窗口，不再跟随主窗口
+    /// HWND_BOTTOM 钉底被压底（旧行为：主窗口每次重钉把 owned 子窗口一起压底，
+    /// 导致设置/Cover 在移动中突然掉到最底层）；主窗口仅作级联定位锚点。
     /// </summary>
     private static SettingsWindow? _settingsWindow;
 
     private void OpenSettingsWindow()
     {
-        if (Application.Current.MainWindow is MainWidget widget && !widget.IsVisible)
-        {
-            widget.Show();
-            widget.FadeIn();
-        }
         if (_settingsWindow is { IsVisible: true })
         {
             _settingsWindow.Activate();
             return;
         }
         _settingsWindow = new SettingsWindow();
-        _settingsWindow.Owner = Application.Current.MainWindow;
+        // 仅定位：不建立 Owner 隶属关系（生命周期独立，不随主窗口显隐/钉底）。
+        _settingsWindow.PositionAnchor = Application.Current.MainWindow;
         _settingsWindow.Show();
     }
 

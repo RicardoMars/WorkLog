@@ -24,7 +24,8 @@ namespace WorkLog.Views;
 /// 数据来自 EntryStore.GetEntries(WeekRange/MonthRange/单日闭区间)，分组口径与
 /// MarkdownReport.BuildMarkdown 同源（组头 `M月d日（周X）· n 条`、条目 `HH:mm 内容`）。
 /// 公开契约（todo 6 OpenSummary 反射接线）：无参构造 + public string SelectedTab
-/// （"week"/"month"/"date"；单例复用与 Owner 由 MainWidget 管理）。
+/// （"week"/"month"/"date"；单例复用与 PositionAnchor 由 MainWidget/TrayService 管理，
+/// todo 29：不设 Owner，独立顶层窗口）。
 /// </summary>
 public partial class SummaryWindow : Window
 {
@@ -38,6 +39,13 @@ public partial class SummaryWindow : Window
     private List<Entry> _weekEntries = new();
     private List<Entry> _monthEntries = new();
     private DispatcherTimer? _toastTimer;
+
+    /// <summary>
+    /// 仅用于级联定位的锚窗口（todo 29）：汇总窗口已脱离 Owner 关系（独立顶层窗口，
+    /// 不再跟随主窗口 HWND_BOTTOM 钉底被压底），但打开时的级联位置仍以主窗口为基准。
+    /// 必须在 Show() 之前设置；不建立任何窗口隶属关系。
+    /// </summary>
+    public Window? PositionAnchor { get; set; }
 
     public SummaryWindow()
     {
@@ -106,11 +114,12 @@ public partial class SummaryWindow : Window
 
     private void OnSourceInitialized(object? sender, EventArgs e)
     {
-        // 级联偏移（todo 16）：打开位置 = Owner + Step*_active，不再与设置窗口完全重叠
+        // 级联偏移（todo 16）：打开位置 = 锚窗口 + Step*_active，不再与设置窗口完全重叠
         // （WindowStartupLocation 已改 Manual；OnClosed 配 Release 递减计数）。
-        if (Owner is not null)
+        // todo 29：只用锚窗口定位，不设 Owner（独立顶层窗口，不受主窗口钉底 z 序牵连）。
+        if (PositionAnchor is not null)
         {
-            var (x, y) = WindowCascade.Next(Owner, Width, Height);
+            var (x, y) = WindowCascade.Next(PositionAnchor, Width, Height);
             Left = x;
             Top = y;
         }

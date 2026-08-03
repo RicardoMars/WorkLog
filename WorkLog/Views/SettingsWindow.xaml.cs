@@ -42,6 +42,13 @@ public partial class SettingsWindow : Window
     private readonly SettingsData _original;
     private DispatcherTimer? _toastTimer;
 
+    /// <summary>
+    /// 仅用于级联定位的锚窗口（todo 29）：设置窗口已脱离 Owner 关系（独立顶层窗口，
+    /// 不再跟随主窗口 HWND_BOTTOM 钉底被压底），但打开时的级联位置仍以主窗口为基准。
+    /// 必须在 Show() 之前设置；不建立任何窗口隶属关系。
+    /// </summary>
+    public Window? PositionAnchor { get; set; }
+
     // ---- 裁剪预览状态（todo 17；fill/fit/center/tile 用；cover 已移至 CoverWindow）----
     /// <summary>拖拽命中模式：内部平移 / 边缘与角点缩放。</summary>
     private enum CropDragMode { None, Move, Left, Right, Top, Bottom, TopLeft, TopRight, BottomLeft, BottomRight }
@@ -125,11 +132,12 @@ public partial class SettingsWindow : Window
 
     private void OnSourceInitialized(object? sender, EventArgs e)
     {
-        // 级联偏移（todo 16）：打开位置 = Owner + Step*_active，不再与汇总窗口完全重叠
+        // 级联偏移（todo 16）：打开位置 = 锚窗口 + Step*_active，不再与汇总窗口完全重叠
         // （WindowStartupLocation 已改 Manual；OnClosed 配 Release 递减计数）。
-        if (Owner is not null)
+        // todo 29：只用锚窗口定位，不设 Owner（独立顶层窗口，不受主窗口钉底 z 序牵连）。
+        if (PositionAnchor is not null)
         {
-            var (x, y) = WindowCascade.Next(Owner, Width, Height);
+            var (x, y) = WindowCascade.Next(PositionAnchor, Width, Height);
             Left = x;
             Top = y;
         }
