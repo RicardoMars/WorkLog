@@ -407,6 +407,47 @@
                          TabIndex="60"
                          Margin="0,6,0,0" />
 
+                <!-- ⑧ 备份（todo 34 可靠性B）：上次备份时间 + 立即备份 + 导出（db+settings 两文件） -->
+                <TextBlock Text="备份"
+                           Margin="0,12,0,0"
+                           FontSize="{StaticResource FontSizeSmall}"
+                           Foreground="{StaticResource TextSecondaryBrush}" />
+                <Grid Margin="0,6,0,0">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <TextBlock x:Name="BackupInfoText"
+                               Grid.Column="0"
+                               AutomationProperties.AutomationId="BackupInfoText"
+                               VerticalAlignment="Center"
+                               FontSize="{StaticResource FontSizeSmall}"
+                               Foreground="{StaticResource TextSecondaryBrush}"
+                               TextTrimming="CharacterEllipsis" />
+                    <Button x:Name="BackupNowButton"
+                            Grid.Column="1"
+                            Content="立即备份"
+                            Padding="12,5"
+                            Margin="8,0,0,0"
+                            AutomationProperties.AutomationId="BtnBackupNow"
+                            TabIndex="65"
+                            Click="OnBackupNowClick" />
+                    <Button x:Name="BackupExportButton"
+                            Grid.Column="2"
+                            Content="导出…"
+                            Padding="12,5"
+                            Margin="8,0,0,0"
+                            AutomationProperties.AutomationId="BtnBackupExport"
+                            TabIndex="66"
+                            Click="OnBackupExportClick" />
+                </Grid>
+                <TextBlock x:Name="BackupHint"
+                           Margin="0,4,0,0"
+                           FontSize="{StaticResource FontSizeSmall}"
+                           Foreground="{StaticResource TextSecondaryBrush}"
+                           Text="启动时自动备份最近 5 份到 %APPDATA%\WorkLog\backups；导出复制 worklog.db + settings.json" />
+
                 <!-- 保存按钮 -->
                 <Button x:Name="SaveButton"
                         Content="保存"

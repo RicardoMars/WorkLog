@@ -12,6 +12,7 @@ using KeyEventArgs = System.Windows.Input.KeyEventArgs;
 using Point = System.Windows.Point;
 using MouseEventArgs = System.Windows.Input.MouseEventArgs;
 using OpenFileDialog = Microsoft.Win32.OpenFileDialog;
+using SaveFileDialog = Microsoft.Win32.SaveFileDialog;
 
 namespace WorkLog.Views;
 
@@ -86,6 +87,7 @@ public partial class SettingsWindow : Window
         BackgroundOffsetX = s.BackgroundOffsetX,   // todo 24
         BackgroundOffsetY = s.BackgroundOffsetY,   // todo 24
         BackgroundZoom = s.BackgroundZoom,         // todo 24
+        LastBackupAt = s.LastBackupAt,             // todo 34
     };
 
     private void PopulateControls()
@@ -113,6 +115,10 @@ public partial class SettingsWindow : Window
             "cover" => 4,
             _ => 0,
         };
+        // todo 34 备份区：上次备份时间（null = 从未备份）。
+        BackupInfoText.Text = _data.LastBackupAt is DateTime last
+            ? $"上次备份：{last:yyyy-MM-dd HH:mm}"
+            : "从未备份";
     }
 
     private void OnLoaded(object sender, RoutedEventArgs e)
@@ -655,6 +661,55 @@ public partial class SettingsWindow : Window
     /// <summary>规范化数据库路径输入：空白/null = null（默认库）。</summary>
     private static string? NormalizeDbPath(string? text) =>
         string.IsNullOrWhiteSpace(text) ? null : text.Trim();
+
+    // ---------------- 备份（todo 34 可靠性B） ----------------
+
+    /// <summary>
+    /// 立即备份：轮转副本 + 写 LastBackupAt 到 settings。成功 → 更新显示 + Toast"已备份"；
+    /// 失败 → Toast 错误（绝不崩溃）。同步 _data.LastBackupAt，防止随后的"保存"用
+    /// 构造期的旧快照覆盖掉刚写入的 lastBackupAt。
+    /// </summary>
+    private void OnBackupNowClick(object sender, RoutedEventArgs e)
+    {
+        var (ok, time) = BackupService.BackupNow(_settingsService);
+        if (ok && time is not null)
+        {
+            _data.LastBackupAt = time;
+            BackupInfoText.Text = $"上次备份：{time:yyyy-MM-dd HH:mm}";
+            ShowToast("已备份");
+            return;
+        }
+        ShowToast("备份失败（磁盘/权限）");
+    }
+
+    /// <summary>
+    /// 导出：SaveFileDialog 选择位置（占位文件名，取所在目录为目标目录）→ 复制
+    /// worklog.db + settings.json 两文件。成功 → Toast"已导出到：{path}"；取消无副作用；
+    /// 失败 → Toast 错误（不崩溃）。
+    /// </summary>
+    private void OnBackupExportClick(object sender, RoutedEventArgs e)
+    {
+        var dialog = new SaveFileDialog
+        {
+            Title = "选择导出位置（将复制 worklog.db 与 settings.json）",
+            FileName = "WorkLogBackup",   // 占位文件名：实际取所在目录为目标目录
+            Filter = "所有文件 (*.*)|*.*",
+            AddExtension = false,
+            OverwritePrompt = false,
+        };
+        if (dialog.ShowDialog(this) != true)
+        {
+            return;   // 取消：无副作用
+        }
+        string dir = Path.GetDirectoryName(dialog.FileName) ?? dialog.FileName;
+        var dbPath = _settingsService.Load().ResolveDbPath();
+        if (BackupService.ExportTo(dir, dbPath, SettingsService.DefaultPath))
+        {
+            ShowToast($"已导出到：{dir}");
+            return;
+        }
+        ShowToast("导出失败（目录不可写）");
+    }
 
     // ---------------- 自绘提示 Toast（非原生对话框） ----------------
 

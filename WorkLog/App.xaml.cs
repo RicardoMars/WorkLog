@@ -65,6 +65,20 @@ public partial class App : Application
         // 其 hWnd 已就绪（SourceInitialized 已触发），再注册全局热键 + 排定静默更新检查。
         Dispatcher.BeginInvoke(RegisterHotkeyWhenReady, DispatcherPriority.ApplicationIdle);
         Dispatcher.BeginInvoke(ScheduleUpdateCheck, DispatcherPriority.ApplicationIdle);
+        // todo 34 可靠性B：启动即自动备份（同步复制毫秒级；任何失败 BackupService 内部
+        // 静默兜底，绝不影响启动流程）。
+        Dispatcher.BeginInvoke(RunAutoBackup, DispatcherPriority.ApplicationIdle);
+    }
+
+    /// <summary>
+    /// 启动自动备份（todo 34 可靠性B）：轮转备份实际库到 %APPDATA%\WorkLog\backups\
+    /// （保留最近 5 份）+ 记录 LastBackupAt 到 settings。BackupService.AutoBackup 对
+    /// 磁盘/权限失败完全静默（返回 null 不抛），此处无需额外 try/catch——备份失败
+    /// 绝不崩溃、绝不阻塞启动。
+    /// </summary>
+    private void RunAutoBackup()
+    {
+        BackupService.AutoBackup();
     }
 
     /// <summary>

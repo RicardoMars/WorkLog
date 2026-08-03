@@ -39,6 +39,7 @@ public class SettingsServiceTests
             Assert.Equal(0, settings.BackgroundOffsetX);       // todo 24: 默认 cover 水平居中
             Assert.Equal(0, settings.BackgroundOffsetY);       // todo 24: 默认 cover 垂直居中
             Assert.Equal(1.0, settings.BackgroundZoom);        // todo 24: 默认 cover 缩放 1（基准）
+            Assert.Null(settings.LastBackupAt);                // todo 34: 默认从未备份
             Assert.True(File.Exists(path), "Load must rebuild the settings file when missing");
         }
         finally
@@ -126,6 +127,7 @@ public class SettingsServiceTests
                 BackgroundOffsetX = 0.75,         // todo 24
                 BackgroundOffsetY = -0.5,         // todo 24
                 BackgroundZoom = 2.5,             // todo 24
+                LastBackupAt = new DateTime(2026, 8, 3, 9, 30, 0),   // todo 34
             });
 
             var loaded = service.Load();
@@ -145,6 +147,7 @@ public class SettingsServiceTests
             Assert.Equal(0.75, loaded.BackgroundOffsetX);   // todo 24: round-trip
             Assert.Equal(-0.5, loaded.BackgroundOffsetY);   // todo 24: round-trip
             Assert.Equal(2.5, loaded.BackgroundZoom);       // todo 24: round-trip
+            Assert.Equal(new DateTime(2026, 8, 3, 9, 30, 0), loaded.LastBackupAt);   // todo 34
         }
         finally
         {

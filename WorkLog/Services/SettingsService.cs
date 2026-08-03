@@ -41,6 +41,10 @@ public sealed class SettingsData
     /// <summary>背景图 cover 模式缩放倍率（todo 24）：≥1（1=刚好等比铺满取景框，即
     /// cover 基准）；放大后超出取景框的部分被裁剪不显示。默认 1，Load 时钳制下限。</summary>
     public double BackgroundZoom { get; set; } = 1.0;
+    /// <summary>上次成功备份时间（todo 34 可靠性B）；null = 从未备份。
+    /// 由 BackupService 启动自动备份/设置中心"立即备份"写入；Load/Save 天然兼容
+    /// （旧 settings.json 无该字段 → 反序列化为 null）。</summary>
+    public DateTime? LastBackupAt { get; set; }
 
     /// <summary>
     /// 解析归一化裁剪矩形 "x,y,w,h"（各分量 0~1，逗号分隔）：格式合法且宽高 &gt; 0 时
