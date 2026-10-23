@@ -109,12 +109,14 @@ public class DbIntegrityTests
             Assert.Equal(garbageMd5, Md5(backupPath!));             // 备份内容 = 原坏档字节（绝不覆盖）
             Assert.NotEqual(path, backupPath);                      // 原路径与备份不同一文件
 
-            // 重建后的新库可建表可读写（验收：损坏恢复后记录/读取正常）
+            // 重建后的新库可建表可读写（验收：损坏恢复后记录/读取正常）。
+            // 用显式日期区间查询：GetToday() 依赖运行当天，跨日期后该用例必挂。
             var store = new EntryStore(path);
             var newId = store.AddEntry("重建后记录", new DateTime(2026, 8, 3, 10, 0, 0));
             Assert.True(newId > 0);
-            var today = store.GetToday();
-            var entry = Assert.Single(today);
+            var entries = store.GetEntries(
+                new DateTime(2026, 8, 3), new DateTime(2026, 8, 3, 23, 59, 59, 999));
+            var entry = Assert.Single(entries);
             Assert.Equal("重建后记录", entry.Content);
             Assert.Equal(newId, entry.Id);
         }
@@ -195,6 +197,9 @@ public class DbIntegrityTests
 
             var addEx = Record.Exception(() => Assert.Equal(-1, store.AddEntry("会失败")));
             Assert.Null(addEx);    // 损坏 → -1 而非抛
+
+            var updateEx = Record.Exception(() => Assert.False(store.UpdateEntry(1, "会失败")));
+            Assert.Null(updateEx); // 损坏 → false 而非抛
 
             var getEx = Record.Exception(() => Assert.Empty(store.GetToday()));
             Assert.Null(getEx);    // 损坏 → 空列表而非抛
