@@ -42,6 +42,9 @@ public partial class SettingsWindow : Window
     /// <summary>打开窗口时的设置快照：DbPath/Theme 切换保存后若自动重启失败，用它回滚。</summary>
     private readonly SettingsData _original;
     private DispatcherTimer? _toastTimer;
+    /// <summary>恢复按钮二次确认状态（恢复会覆盖当前库，必须点两次）。</summary>
+    private bool _restoreConfirmPending;
+    private DispatcherTimer? _restoreConfirmTimer;
 
     /// <summary>
     /// 仅用于级联定位的锚窗口（todo 29）：设置窗口已脱离 Owner 关系（独立顶层窗口，
@@ -119,6 +122,8 @@ public partial class SettingsWindow : Window
         BackupInfoText.Text = _data.LastBackupAt is DateTime last
             ? $"上次备份：{last:yyyy-MM-dd HH:mm}"
             : "从未备份";
+        // 轮转备份列表（设置窗口打开时即可选择恢复）。
+        RefreshBackupList();
     }
 
     private void OnLoaded(object sender, RoutedEventArgs e)
@@ -676,10 +681,88 @@ public partial class SettingsWindow : Window
         {
             _data.LastBackupAt = time;
             BackupInfoText.Text = $"上次备份：{time:yyyy-MM-dd HH:mm}";
+            RefreshBackupList();
             ShowToast("已备份");
             return;
         }
         ShowToast("备份失败（磁盘/权限）");
+    }
+
+    /// <summary>刷新轮转备份下拉列表（新→旧）；没有任何备份时禁用"恢复选中"。</summary>
+    private void RefreshBackupList()
+    {
+        var items = BackupService.ListBackups();
+        BackupCombo.ItemsSource = items;
+        BackupCombo.IsEnabled = items.Count > 0;
+        RestoreBackupButton.IsEnabled = items.Count > 0;
+        BackupCombo.SelectedIndex = items.Count > 0 ? 0 : -1;
+    }
+
+    private void OnBackupRefreshClick(object sender, RoutedEventArgs e)
+    {
+        RefreshBackupList();
+        ShowToast(BackupCombo.Items.Count > 0
+            ? $"备份列表已刷新（{BackupCombo.Items.Count} 份）"
+            : "暂无可用备份");
+    }
+
+    /// <summary>切换选中备份 → 取消"确认恢复"待定态（避免对另一份备份误确认）。</summary>
+    private void OnBackupSelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        ResetRestoreConfirmation();
+    }
+
+    /// <summary>重置恢复按钮的二次确认态。</summary>
+    private void ResetRestoreConfirmation()
+    {
+        _restoreConfirmTimer?.Stop();
+        _restoreConfirmPending = false;
+        RestoreBackupButton.Content = "恢复选中";
+    }
+
+    /// <summary>
+    /// 恢复选中备份（两步确认，防误点）：第一次点击只进入"确认恢复？"态（5 秒内有效），
+    /// 第二次才真正执行。BackupService 先校验备份库健康、再把当前库快照为
+    /// worklog.db.pre-restore-* 后覆盖；成功后自动重启，失败则提示手动重启。
+    /// 恢复失败绝不动当前数据。
+    /// </summary>
+    private void OnBackupRestoreClick(object sender, RoutedEventArgs e)
+    {
+        if (BackupCombo.SelectedItem is not BackupService.BackupInfo info)
+        {
+            ShowToast("请先选择一个备份");
+            return;
+        }
+        if (!_restoreConfirmPending)
+        {
+            _restoreConfirmPending = true;
+            RestoreBackupButton.Content = "确认恢复？";
+            _restoreConfirmTimer?.Stop();
+            _restoreConfirmTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(5) };
+            _restoreConfirmTimer.Tick += (_, _) =>
+            {
+                ResetRestoreConfirmation();
+            };
+            _restoreConfirmTimer.Start();
+            ShowToast("再次点击确认恢复（会覆盖当前库，自动保留恢复前快照）");
+            return;
+        }
+
+        ResetRestoreConfirmation();
+        var dbPath = _settingsService.Load().ResolveDbPath();
+        if (!BackupService.Restore(info.Path, dbPath, out var safety))
+        {
+            ShowToast("恢复失败（备份无效或文件被占用），当前数据未改动");
+            return;
+        }
+
+        RefreshBackupList();
+        if (Application.Current is App app && app.RestartForSettingsChange())
+        {
+            return;   // 应用正在重启，新进程直接加载恢复后的库
+        }
+        var hint = safety is null ? string.Empty : $"，恢复前快照：{Path.GetFileName(safety)}";
+        ShowToast($"已恢复 {info.Name}{hint}，请手动重启应用");
     }
 
     /// <summary>

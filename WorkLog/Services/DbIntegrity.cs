@@ -67,6 +67,26 @@ public static class DbIntegrity
         }
     }
 
+    /// <summary>
+    /// 快速判定一个库文件是否健康（PRAGMA quick_check == "ok"）。文件缺失、非法库、
+    /// 读取失败一律返回 false，绝不抛异常——供"恢复备份"在覆盖前校验备份可用性。
+    /// </summary>
+    public static bool IsHealthy(string? dbPath)
+    {
+        if (string.IsNullOrWhiteSpace(dbPath) || !File.Exists(dbPath))
+        {
+            return false;
+        }
+        try
+        {
+            return QuickCheckOk(dbPath);
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
     /// <summary>PRAGMA quick_check：结果恰为 "ok" 返回 true；非 "ok"（损坏）或抛异常返回 false。</summary>
     private static bool QuickCheckOk(string dbPath)
     {

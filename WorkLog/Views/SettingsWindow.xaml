@@ -448,6 +448,42 @@
                            Foreground="{StaticResource TextSecondaryBrush}"
                            Text="启动时自动备份最近 5 份到 %APPDATA%\WorkLog\backups；导出复制 worklog.db + settings.json" />
 
+                <!-- ⑧b 恢复（可靠性）：列出轮转备份；恢复前校验备份可用并快照当前库，
+                     成功后自动重启加载恢复后的数据。 -->
+                <Grid Margin="0,8,0,0">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <ComboBox x:Name="BackupCombo"
+                              Grid.Column="0"
+                              Height="32"
+                              AutomationProperties.AutomationId="CmbBackup"
+                              Style="{StaticResource SettingsComboBoxStyle}"
+                              DisplayMemberPath="DisplayName"
+                              SelectionChanged="OnBackupSelectionChanged" />
+                    <Button x:Name="RefreshBackupButton"
+                            Grid.Column="1"
+                            Content="刷新"
+                            Padding="10,4"
+                            Margin="8,0,0,0"
+                            AutomationProperties.AutomationId="BtnBackupRefresh"
+                            Click="OnBackupRefreshClick" />
+                    <Button x:Name="RestoreBackupButton"
+                            Grid.Column="2"
+                            Content="恢复选中"
+                            Padding="10,4"
+                            Margin="8,0,0,0"
+                            AutomationProperties.AutomationId="BtnBackupRestore"
+                            Click="OnBackupRestoreClick" />
+                </Grid>
+                <TextBlock Margin="0,4,0,0"
+                           FontSize="{StaticResource FontSizeSmall}"
+                           Foreground="{StaticResource TextSecondaryBrush}"
+                           TextWrapping="Wrap"
+                           Text="恢复前自动把当前库快照为 worklog.db.pre-restore-*；恢复成功后自动重启应用" />
+
                 <!-- 保存按钮 -->
                 <Button x:Name="SaveButton"
                         Content="保存"

@@ -246,8 +246,7 @@ public class BackupServiceTests
 
     [Fact]
     public void BackupNow_ReturnsOkTrue_AndPersistsTime()
-    {
-        var dir = NewTempDir();
+    {        var dir = NewTempDir();
         Directory.CreateDirectory(dir);
         try
         {
@@ -269,6 +268,171 @@ public class BackupServiceTests
             {
                 Environment.SetEnvironmentVariable("WORKLOG_BACKUP_DIR", old);
             }
+        }
+        finally
+        {
+            Directory.Delete(dir, recursive: true);
+        }
+    }
+
+    // ---------------- 备份列表 / 恢复 ----------------
+
+    /// <summary>建一个真实可用的 SQLite 库（quick_check 通过），用于恢复链路测试。</summary>
+    private static string WriteRealDb(string dir, params string[] contents)
+    {
+        Directory.CreateDirectory(dir);
+        var path = Path.Combine(dir, "worklog.db");
+        var store = new EntryStore(path);
+        foreach (var content in contents)
+        {
+            store.AddEntry(content, new DateTime(2026, 8, 1, 9, 0, 0));
+        }
+        return path;
+    }
+
+    private static string[] Contents(string dbPath) =>
+        new EntryStore(dbPath)
+            .GetEntries(new DateTime(2026, 8, 1), new DateTime(2026, 8, 1, 23, 59, 59, 999))
+            .Select(e => e.Content)
+            .ToArray();
+
+    [Fact]
+    public void ListBackups_ReturnsOnlyRotationCopies_NewestFirst()
+    {
+        var dir = NewTempDir();
+        var backups = Path.Combine(dir, "backups");
+        Directory.CreateDirectory(backups);
+        try
+        {
+            var newest = Path.Combine(backups, "worklog.db.bak");
+            var older = Path.Combine(backups, "worklog.db.bak.1");
+            File.WriteAllText(newest, "new");
+            File.WriteAllText(older, "old");
+            File.SetLastWriteTime(newest, new DateTime(2026, 10, 23, 12, 0, 0));
+            File.SetLastWriteTime(older, new DateTime(2026, 10, 22, 12, 0, 0));
+            // 恢复前快照 / 无关文件不得出现在"轮转备份"列表中。
+            File.WriteAllText(Path.Combine(backups, "worklog.db.pre-restore-20261023120000"), "safety");
+            File.WriteAllText(Path.Combine(backups, "unrelated.txt"), "x");
+
+            var items = BackupService.ListBackups(backups);
+
+            Assert.Equal(new[] { "worklog.db.bak", "worklog.db.bak.1" },
+                items.Select(i => i.Name).ToArray());
+            Assert.Contains("KB", items[0].DisplayName);
+        }
+        finally
+        {
+            Directory.Delete(dir, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void ListBackups_MissingDir_ReturnsEmpty()
+    {
+        var dir = NewTempDir();
+        try
+        {
+            Assert.Empty(BackupService.ListBackups(Path.Combine(dir, "nope")));
+        }
+        finally
+        {
+            if (Directory.Exists(dir))
+            {
+                Directory.Delete(dir, recursive: true);
+            }
+        }
+    }
+
+    [Fact]
+    public void Restore_ValidBackup_ReplacesDbAndKeepsPreRestoreSnapshot()
+    {
+        var dir = NewTempDir();
+        var old = Environment.GetEnvironmentVariable("WORKLOG_BACKUP_DIR");
+        var backupDir = Path.Combine(dir, "backups");
+        Environment.SetEnvironmentVariable("WORKLOG_BACKUP_DIR", backupDir);
+        try
+        {
+            var live = WriteRealDb(Path.Combine(dir, "live"), "当前条目");
+            var backup = WriteRealDb(Path.Combine(dir, "snapshot"), "备份条目");
+
+            var ok = BackupService.Restore(backup, live, out var safety);
+
+            Assert.True(ok);
+            Assert.NotNull(safety);
+            Assert.True(File.Exists(safety!), "恢复前必须保留当前库快照");
+            Assert.Equal(new[] { "备份条目" }, Contents(live));
+            Assert.Equal(new[] { "当前条目" }, Contents(safety!));
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable("WORKLOG_BACKUP_DIR", old);
+            Directory.Delete(dir, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void Restore_MissingDbTarget_CreatesItWithoutSafetyCopy()
+    {
+        var dir = NewTempDir();
+        var old = Environment.GetEnvironmentVariable("WORKLOG_BACKUP_DIR");
+        Environment.SetEnvironmentVariable("WORKLOG_BACKUP_DIR", Path.Combine(dir, "backups"));
+        try
+        {
+            var backup = WriteRealDb(Path.Combine(dir, "snapshot"), "备份条目");
+            var live = Path.Combine(dir, "fresh", "worklog.db");
+
+            Assert.True(BackupService.Restore(backup, live, out var safety));
+
+            Assert.Null(safety);   // 原本没有库：无需快照
+            Assert.Equal(new[] { "备份条目" }, Contents(live));
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable("WORKLOG_BACKUP_DIR", old);
+            Directory.Delete(dir, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void Restore_InvalidBackup_ReturnsFalse_DoesNotTouchLiveDb()
+    {
+        var dir = NewTempDir();
+        var old = Environment.GetEnvironmentVariable("WORKLOG_BACKUP_DIR");
+        var backupDir = Path.Combine(dir, "backups");
+        Environment.SetEnvironmentVariable("WORKLOG_BACKUP_DIR", backupDir);
+        try
+        {
+            var live = WriteRealDb(Path.Combine(dir, "live"), "当前条目");
+            var badBackup = Path.Combine(dir, "bad.db.bak");
+            File.WriteAllText(badBackup, "not a sqlite database");
+
+            Assert.False(BackupService.Restore(badBackup, live, out var safety));
+
+            Assert.Null(safety);                                  // 校验失败发生在快照之前
+            Assert.Equal(new[] { "当前条目" }, Contents(live));    // 当前库未被改动
+            Assert.False(Directory.Exists(backupDir)
+                && Directory.GetFiles(backupDir, "worklog.db.pre-restore-*").Length > 0);
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable("WORKLOG_BACKUP_DIR", old);
+            Directory.Delete(dir, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void Restore_MissingBackup_ReturnsFalse_DoesNotThrow()
+    {
+        var dir = NewTempDir();
+        try
+        {
+            var live = WriteRealDb(Path.Combine(dir, "live"), "当前条目");
+
+            var ex = Record.Exception(() =>
+                Assert.False(BackupService.Restore(Path.Combine(dir, "nope.bak"), live, out _)));
+
+            Assert.Null(ex);
+            Assert.Equal(new[] { "当前条目" }, Contents(live));
         }
         finally
         {

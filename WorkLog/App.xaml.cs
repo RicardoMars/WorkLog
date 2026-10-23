@@ -33,6 +33,9 @@ public partial class App : Application
 
     protected override void OnStartup(StartupEventArgs e)
     {
+        // 崩溃日志最先安装：--seed/启动装配阶段的未处理异常也要落盘（写日志本身不抛）。
+        CrashLog.Install(this);
+
         // --seed 调试参数最先执行（单实例检查之前）：用独立短生命周期连接逐条写入后立即
         // 退出——不获取 Mutex、不触发显示信号、不创建任何窗口，避免与运行中实例互撞；
         // 正常启动无该参数则完全惰性。
@@ -109,6 +112,12 @@ public partial class App : Application
     /// </summary>
     private void RunAutoBackup()
     {
+        if (_corruptionNoticed)
+        {
+            // 本次启动刚检测到坏库并重建为空库：跳过轮转，避免把空库写成最新备份、
+            // 逐步挤掉最近的好备份（坏档本身已由 DbIntegrity 备份为 .corrupt-*）。
+            return;
+        }
         BackupService.AutoBackup();
     }
 
