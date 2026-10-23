@@ -72,7 +72,7 @@ Windows 桌面便签小工具（吸附桌面、回车即存、托盘常驻、周
   3. `git tag -a vX.Y.Z -m "<说明>"`（annotated tag，指向当前 HEAD）；
   4. `git push --tags`（将来 GitHub Release 触发）。
 - **git tag 约定**：`v{Version}`（如 `v0.1.0`），必须 annotated（`-a`）。
-- **当前版本**：`0.1.0`（tag `v0.1.0`）。
+- **当前版本**：`0.5.0`（tag `v0.5.0`）。
 
 ## Git
 
