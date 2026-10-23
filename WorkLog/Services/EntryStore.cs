@@ -140,6 +140,29 @@ public class EntryStore
         }
     }
 
+    /// <summary>更新条目内容（时间戳与 id 不变；内容由调用方 trim 后传入，本层不修改）。
+    /// 存在并更新返回 true，id 不存在返回 false。数据库损坏/IO 故障返回 false（不抛）。</summary>
+    public bool UpdateEntry(long id, string content)
+    {
+        try
+        {
+            using var conn = OpenConnection();
+            using var cmd = conn.CreateCommand();
+            cmd.CommandText = "UPDATE entries SET content = $content WHERE id = $id;";
+            cmd.Parameters.AddWithValue("$content", content);
+            cmd.Parameters.AddWithValue("$id", id);
+            return cmd.ExecuteNonQuery() > 0;
+        }
+        catch (SqliteException)
+        {
+            return false;   // 损坏/被占用：返回默认，绝不抛给 UI
+        }
+        catch (IOException)
+        {
+            return false;
+        }
+    }
+
     /// <summary>[start, end] 闭区间条目数（两端均含）。数据库损坏/IO 故障返回 0（不抛）。</summary>
     public int CountRange(DateTime start, DateTime end)
     {
@@ -197,6 +220,51 @@ public class EntryStore
             return new List<Entry>();
         }
     }
+
+    /// <summary>跨全部日期按内容关键字搜索（不区分 ASCII 大小写），按 ts/id 升序。
+    /// 关键字中的 % _ \ 一律按字面量转义（用户输入 "%" 不会变成通配符）；
+    /// 空白关键字返回空列表；数据库损坏/IO 故障返回空列表（不抛）。</summary>
+    public List<Entry> SearchEntries(string keyword)
+    {
+        var kw = keyword?.Trim() ?? string.Empty;
+        if (kw.Length == 0)
+        {
+            return new List<Entry>();
+        }
+        try
+        {
+            using var conn = OpenConnection();
+            using var cmd = conn.CreateCommand();
+            cmd.CommandText =
+                "SELECT id, ts, content FROM entries " +
+                "WHERE content LIKE $pattern ESCAPE '\\' ORDER BY ts ASC, id ASC;";
+            cmd.Parameters.AddWithValue("$pattern", "%" + EscapeLike(kw) + "%");
+            using var reader = cmd.ExecuteReader();
+            var list = new List<Entry>();
+            while (reader.Read())
+            {
+                list.Add(new Entry
+                {
+                    Id = reader.GetInt64(0),
+                    Timestamp = ParseTs(reader.GetString(1)),
+                    Content = reader.GetString(2),
+                });
+            }
+            return list;
+        }
+        catch (SqliteException)
+        {
+            return new List<Entry>();   // 损坏：返回空，绝不抛给 UI
+        }
+        catch (IOException)
+        {
+            return new List<Entry>();
+        }
+    }
+
+    /// <summary>LIKE 通配符转义（配合 ESCAPE '\'）：反斜杠必须先转，避免二次转义。</summary>
+    private static string EscapeLike(string s) =>
+        s.Replace("\\", "\\\\").Replace("%", "\\%").Replace("_", "\\_");
 
     private static string FormatTs(DateTime dt) =>
         dt.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture);

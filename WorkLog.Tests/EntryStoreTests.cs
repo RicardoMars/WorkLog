@@ -180,6 +180,91 @@ public class EntryStoreTests : IDisposable
         Assert.Equal(new[] { "保留一", "保留二" }, entries.Select(e => e.Content).ToArray());
     }
 
+    // ---------- Update ----------
+
+    [Fact]
+    public void UpdateEntry_Existing_ChangesContentOnly_PreservesTimestamp()
+    {
+        var ts = new DateTime(2026, 8, 1, 9, 30, 0);
+        var id = _store.AddEntry("打错字的条目", ts);
+
+        Assert.True(_store.UpdateEntry(id, "改好的条目"));
+
+        var entry = Assert.Single(
+            _store.GetEntries(ts.Date, ts.Date.AddDays(1).AddMilliseconds(-1)));
+        Assert.Equal(id, entry.Id);
+        Assert.Equal("改好的条目", entry.Content);
+        Assert.Equal(ts, entry.Timestamp);   // 编辑只改内容，时间戳必须保持原值
+    }
+
+    [Fact]
+    public void UpdateEntry_NonExisting_ReturnsFalse()
+    {
+        Assert.False(_store.UpdateEntry(999999, "不存在"));
+        Assert.False(_store.UpdateEntry(0, "不存在"));
+    }
+
+    [Fact]
+    public void UpdateEntry_SpecialCharacters_RoundTrip()
+    {
+        var id = _store.AddEntry("原内容", new DateTime(2026, 8, 1, 9, 0, 0));
+        var content = "改后 \"引号\" '单引号' 反斜杠\\ 换行\n制表\t100% 结束";
+
+        Assert.True(_store.UpdateEntry(id, content));
+
+        var entries = _store.GetEntries(
+            new DateTime(2026, 8, 1), new DateTime(2026, 8, 1, 23, 59, 59, 999));
+        Assert.Equal(content, Assert.Single(entries).Content);
+    }
+
+    // ---------- 搜索 ----------
+
+    [Fact]
+    public void SearchEntries_FindsAcrossDates_OrderedByTimestamp()
+    {
+        _store.AddEntry("部署测试环境", new DateTime(2026, 8, 2, 9, 0, 0));
+        _store.AddEntry("无关记录", new DateTime(2026, 8, 1, 9, 0, 0));
+        _store.AddEntry("再次部署", new DateTime(2026, 8, 3, 18, 30, 0));
+
+        var hits = _store.SearchEntries("部署");
+
+        Assert.Equal(new[] { "部署测试环境", "再次部署" }, hits.Select(e => e.Content).ToArray());
+        Assert.Equal(new[] { new DateTime(2026, 8, 2, 9, 0, 0), new DateTime(2026, 8, 3, 18, 30, 0) },
+            hits.Select(e => e.Timestamp).ToArray());
+    }
+
+    [Fact]
+    public void SearchEntries_BlankKeyword_ReturnsEmpty()
+    {
+        _store.AddEntry("任意内容", new DateTime(2026, 8, 1, 9, 0, 0));
+
+        Assert.Empty(_store.SearchEntries(""));
+        Assert.Empty(_store.SearchEntries("   "));
+    }
+
+    [Fact]
+    public void SearchEntries_NoMatch_ReturnsEmpty()
+    {
+        _store.AddEntry("部署测试环境", new DateTime(2026, 8, 1, 9, 0, 0));
+
+        Assert.Empty(_store.SearchEntries("完全不存在的关键字"));
+    }
+
+    [Fact]
+    public void SearchEntries_PercentAndUnderscore_AreLiteralNotWildcards()
+    {
+        _store.AddEntry("进度 100% 完成", new DateTime(2026, 8, 1, 9, 0, 0));
+        _store.AddEntry("进度 100 完成", new DateTime(2026, 8, 1, 10, 0, 0));
+        _store.AddEntry("a_b 命名", new DateTime(2026, 8, 1, 11, 0, 0));
+        _store.AddEntry("axb 命名", new DateTime(2026, 8, 1, 12, 0, 0));
+
+        // "%" 与 "_" 必须按字面量匹配：否则会命中同前缀/任意单字符的行。
+        Assert.Equal(new[] { "进度 100% 完成" },
+            _store.SearchEntries("100%").Select(e => e.Content).ToArray());
+        Assert.Equal(new[] { "a_b 命名" },
+            _store.SearchEntries("a_b").Select(e => e.Content).ToArray());
+    }
+
     // ---------- 排序与内容 ----------
 
     [Fact]

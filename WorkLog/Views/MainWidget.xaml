@@ -19,9 +19,11 @@
         MouseEnter="OnWindowMouseEnter"
         MouseLeave="OnWindowMouseLeave">
     <Window.Resources>
-        <!-- 今日条目行模板：时间 + 内容 + 悬停 ×（× 常驻可视树，仅透明度由 hover 控制——
-             自动化可 uia -Invoke AutomationId:BtnDelete 直接触发，无需真实悬停）；
-             点击 × 后该行内联切换为 删除？[删除][取消] 确认态（BtnDeleteConfirm/Cancel）。 -->
+        <!-- 今日条目行模板：时间 + 内容 + 悬停 ✎/×（两按钮常驻可视树，仅透明度由 hover
+             控制——自动化可 uia -Invoke AutomationId:BtnEdit/BtnDelete 直接触发，无需
+             真实悬停）；点击 × 后该行内联切换为 删除？[删除][取消] 确认态
+             （BtnDeleteConfirm/Cancel）。双击行或点 ✎ 进入行内编辑（EditBox），
+             时间戳保持不变。 -->
         <DataTemplate x:Key="EntryItemTemplate">
             <Border x:Name="RowRoot"
                     Background="Transparent"
@@ -29,10 +31,12 @@
                     Padding="6,3"
                     Margin="0,1,0,1"
                     MouseEnter="OnRowMouseEnter"
-                    MouseLeave="OnRowMouseLeave">
+                    MouseLeave="OnRowMouseLeave"
+                    MouseLeftButtonDown="OnRowMouseLeftButtonDown">
                 <Grid>
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
                         <ColumnDefinition Width="Auto" />
                     </Grid.ColumnDefinitions>
                     <StackPanel Grid.Column="0"
@@ -41,11 +45,33 @@
                                 VerticalAlignment="Center">
                         <TextBlock Text="{Binding Timestamp, StringFormat={}{0:HH:mm}}"
                                    Foreground="{StaticResource TextSecondaryBrush}" />
-                        <TextBlock Text="{Binding Content}"
+                        <TextBlock x:Name="ContentText"
+                                   Text="{Binding Content}"
                                    Margin="10,0,0,0"
                                    TextTrimming="CharacterEllipsis" />
                     </StackPanel>
+                    <!-- 行内编辑：回车保存、Esc 取消、失焦保存；占满整行（时间列 + 按钮列）。 -->
+                    <TextBox x:Name="EditBox"
+                             Grid.Column="0"
+                             Grid.ColumnSpan="3"
+                             Height="28"
+                             AutomationProperties.AutomationId="EditEntryBox"
+                             KeyDown="OnEditKeyDown"
+                             LostKeyboardFocus="OnEditLostKeyboardFocus"
+                             Visibility="Collapsed" />
                     <Button Grid.Column="1"
+                            x:Name="EditButton"
+                            Content="✎"
+                            FontSize="14"
+                            Padding="4,0"
+                            Margin="6,0,0,0"
+                            VerticalAlignment="Center"
+                            ToolTip="编辑"
+                            AutomationProperties.AutomationId="BtnEdit"
+                            Click="OnEditClick"
+                            Tag="{Binding Id}"
+                            Opacity="0" />
+                    <Button Grid.Column="2"
                             x:Name="DeleteButton"
                             Content="×"
                             FontSize="16"
@@ -57,6 +83,7 @@
                             Tag="{Binding Id}"
                             Opacity="0" />
                     <StackPanel Grid.Column="1"
+                                Grid.ColumnSpan="2"
                                 x:Name="ConfirmContent"
                                 Orientation="Horizontal"
                                 VerticalAlignment="Center"

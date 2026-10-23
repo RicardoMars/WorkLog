@@ -119,4 +119,78 @@ public class MarkdownReportTests
             "## 7月31日（周五）· 1 条\r\n" +
             "- 09:05 需求评审\r\n", markdown);
     }
+
+    // ---------------- BuildPlainText（汇总窗口"复制"用：无 markdown 标记） ----------------
+
+    [Fact]
+    public void BuildPlainText_MultiDayGroups_ExactOutput()
+    {
+        var entries = new List<Entry>
+        {
+            E(1, new DateTime(2026, 7, 31, 10, 0, 0), "周报输出"),
+            E(2, new DateTime(2026, 7, 27, 14, 30, 0), "修复闪退 bug"),
+            E(3, new DateTime(2026, 7, 27, 9, 5, 0), "完成需求评审"),
+        };
+
+        var text = MarkdownReport.BuildPlainText(
+            entries, "本周工作日志", "（2026-07-27 ~ 2026-08-02）");
+
+        var expected = string.Join("\r\n",
+            "本周工作日志（2026-07-27 ~ 2026-08-02）",
+            "共 3 条",
+            "",
+            "7月27日（周一）· 2 条",
+            "09:05 完成需求评审",
+            "14:30 修复闪退 bug",
+            "7月31日（周五）· 1 条",
+            "10:00 周报输出") + "\r\n";
+
+        Assert.Equal(expected, text);
+    }
+
+    [Fact]
+    public void BuildPlainText_EmptyList_OnlyTitleAndZeroCount()
+    {
+        var text = MarkdownReport.BuildPlainText(
+            Array.Empty<Entry>(), "2026年7月工作日志", "");
+
+        Assert.Equal("2026年7月工作日志\r\n共 0 条\r\n", text);
+    }
+
+    [Fact]
+    public void BuildPlainText_UnsortedInput_SortedByDateThenTime()
+    {
+        var entries = new List<Entry>
+        {
+            E(1, new DateTime(2026, 7, 28, 23, 59, 0), "深夜条目"),
+            E(2, new DateTime(2026, 7, 27, 0, 1, 0), "凌晨条目"),
+            E(3, new DateTime(2026, 7, 27, 23, 59, 0), "次日边界"),
+        };
+
+        var text = MarkdownReport.BuildPlainText(entries, "本周工作日志", "");
+
+        var idxMorning = text.IndexOf("凌晨条目", StringComparison.Ordinal);
+        var idxMidnight = text.IndexOf("次日边界", StringComparison.Ordinal);
+        var idxDeepNight = text.IndexOf("深夜条目", StringComparison.Ordinal);
+        Assert.True(idxMorning < idxMidnight && idxMidnight < idxDeepNight,
+            "entries must be sorted ascending by (date, time) regardless of input order");
+    }
+
+    [Fact]
+    public void BuildPlainText_LineEndings_AreCrLfOnly()
+    {
+        var entries = new List<Entry> { E(1, new DateTime(2026, 7, 31, 9, 5, 0), "换行检查") };
+
+        var text = MarkdownReport.BuildPlainText(entries, "测试标题", "");
+
+        Assert.Contains("\r\n", text);
+        Assert.DoesNotContain("#", text);
+        for (int i = 0; i < text.Length; i++)
+        {
+            if (text[i] == '\n')
+            {
+                Assert.True(i > 0 && text[i - 1] == '\r', "every LF must be part of a CRLF pair");
+            }
+        }
+    }
 }

@@ -1,6 +1,6 @@
 namespace WorkLog.Models;
 
-/// <summary>工作日志条目（id/ts/content 三列，无编辑、无分类字段）。</summary>
+/// <summary>工作日志条目（id/ts/content 三列；内容可在便签内编辑，时间戳不变；无分类字段）。</summary>
 public class Entry
 {
     public long Id { get; set; }

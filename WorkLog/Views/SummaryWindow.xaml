@@ -106,6 +106,28 @@
                                 AutomationProperties.AutomationId="BtnCloseSummary"
                                 Click="OnCloseClick" />
                     </Grid>
+                    <!-- 全库搜索：输入即搜（250ms 防抖），Enter 立即搜索，Esc 清除；
+                         有结果时隐藏 Tab 并显示独立搜索面板（标题/正文/复制导出都跟随）。 -->
+                    <Grid Margin="0,10,0,0">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <TextBox x:Name="SearchBox"
+                                 Grid.Column="0"
+                                 Height="32"
+                                 AutomationProperties.AutomationId="SearchBox"
+                                 local:TextBoxEx.Placeholder="搜索全部记录（Ctrl+F）"
+                                 TextChanged="OnSearchTextChanged"
+                                 PreviewKeyDown="OnSearchBoxKeyDown" />
+                        <Button x:Name="SearchClearButton"
+                                Grid.Column="1"
+                                Content="清除"
+                                Padding="10,4"
+                                Margin="8,0,0,0"
+                                AutomationProperties.AutomationId="BtnSearchClear"
+                                Click="OnSearchClearClick" />
+                    </Grid>
                     <!-- 本周 / 本月 Tab：每 Tab 顶部统计行（共 N 条）+ 按日分组列表 -->
                     <local:InvokableTabControl x:Name="MainTabs"
                                 Margin="0,10,0,0"
@@ -124,13 +146,23 @@
                                            AutomationProperties.AutomationId="WeekStats"
                                            Foreground="{StaticResource TextSecondaryBrush}"
                                            FontSize="{StaticResource FontSizeSmall}" />
-                                <ScrollViewer Grid.Row="1"
-                                              MaxHeight="320"
-                                              Margin="0,2,0,0"
-                                              VerticalScrollBarVisibility="Auto"
-                                              HorizontalScrollBarVisibility="Disabled">
-                                    <StackPanel x:Name="WeekGroupList" />
-                                </ScrollViewer>
+                                <!-- 汇总正文：FlowDocumentScrollViewer 支持鼠标拖选 + Ctrl+C
+                                     （不用 TextBlock 列表，否则无法选中复制局部内容）；
+                                     IsToolBarVisible=False 保持自绘卡片观感，无原生工具条。 -->
+                                <FlowDocumentScrollViewer x:Name="WeekDocViewer"
+                                                          Grid.Row="1"
+                                                          AutomationProperties.AutomationId="WeekDoc"
+                                                          MaxHeight="320"
+                                                          Margin="0,2,0,0"
+                                                          Padding="0"
+                                                          Background="Transparent"
+                                                          BorderThickness="0"
+                                                          IsSelectionEnabled="True"
+                                                          IsToolBarVisible="False"
+                                                          VerticalScrollBarVisibility="Auto"
+                                                          HorizontalScrollBarVisibility="Hidden"
+                                                          PreviewMouseLeftButtonDown="OnDocMouseLeftButtonDown"
+                                                  PreviewMouseLeftButtonUp="OnDocMouseLeftButtonUp" />
                             </Grid>
                         </TabItem>
                         <TabItem Header="本月"
@@ -146,13 +178,20 @@
                                            AutomationProperties.AutomationId="MonthStats"
                                            Foreground="{StaticResource TextSecondaryBrush}"
                                            FontSize="{StaticResource FontSizeSmall}" />
-                                <ScrollViewer Grid.Row="1"
-                                              MaxHeight="320"
-                                              Margin="0,2,0,0"
-                                              VerticalScrollBarVisibility="Auto"
-                                              HorizontalScrollBarVisibility="Disabled">
-                                    <StackPanel x:Name="MonthGroupList" />
-                                </ScrollViewer>
+                                <FlowDocumentScrollViewer x:Name="MonthDocViewer"
+                                                          Grid.Row="1"
+                                                          AutomationProperties.AutomationId="MonthDoc"
+                                                          MaxHeight="320"
+                                                          Margin="0,2,0,0"
+                                                          Padding="0"
+                                                          Background="Transparent"
+                                                          BorderThickness="0"
+                                                          IsSelectionEnabled="True"
+                                                          IsToolBarVisible="False"
+                                                          VerticalScrollBarVisibility="Auto"
+                                                          HorizontalScrollBarVisibility="Hidden"
+                                                          PreviewMouseLeftButtonDown="OnDocMouseLeftButtonDown"
+                                                  PreviewMouseLeftButtonUp="OnDocMouseLeftButtonUp" />
                             </Grid>
                         </TabItem>
                         <TabItem Header="按日期"
@@ -208,26 +247,77 @@
                                            AutomationProperties.AutomationId="DateEmptyHint"
                                            Foreground="{StaticResource TextSecondaryBrush}"
                                            Visibility="Collapsed" />
-                                <!-- 该日条目列表（与本周/本月同源分组口径） -->
-                                <ScrollViewer x:Name="DateGroupScroll"
-                                              Grid.Row="2"
-                                              MaxHeight="320"
-                                              Margin="0,2,0,0"
-                                              VerticalScrollBarVisibility="Auto"
-                                              HorizontalScrollBarVisibility="Disabled">
-                                    <StackPanel x:Name="DateGroupList" />
-                                </ScrollViewer>
+                                <!-- 该日条目列表（与本周/本月同源分组口径，可拖选复制） -->
+                                <FlowDocumentScrollViewer x:Name="DateDocViewer"
+                                                          Grid.Row="2"
+                                                          AutomationProperties.AutomationId="DateDoc"
+                                                          MaxHeight="320"
+                                                          Margin="0,2,0,0"
+                                                          Padding="0"
+                                                          Background="Transparent"
+                                                          BorderThickness="0"
+                                                          IsSelectionEnabled="True"
+                                                          IsToolBarVisible="False"
+                                                          VerticalScrollBarVisibility="Auto"
+                                                          HorizontalScrollBarVisibility="Hidden"
+                                                          PreviewMouseLeftButtonDown="OnDocMouseLeftButtonDown"
+                                                  PreviewMouseLeftButtonUp="OnDocMouseLeftButtonUp" />
                             </Grid>
                         </TabItem>
                     </local:InvokableTabControl>
-                    <!-- 导出 Markdown：SaveFileDialog（Filter Markdown 文件|*.md） -->
-                    <Button x:Name="ExportButton"
-                            Content="导出 Markdown"
-                            Padding="14,6"
-                            Margin="0,12,0,0"
-                            HorizontalAlignment="Right"
-                            AutomationProperties.AutomationId="BtnExport"
-                            Click="OnExportClick" />
+                    <!-- 搜索结果面板（搜索激活时替代 TabControl）：跨全年份显示，组头带年份 -->
+                    <Grid x:Name="SearchPanel"
+                          Margin="0,10,0,0"
+                          Visibility="Collapsed">
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="*" />
+                        </Grid.RowDefinitions>
+                        <TextBlock x:Name="SearchStatsText"
+                                   Grid.Row="0"
+                                   AutomationProperties.AutomationId="SearchStats"
+                                   Foreground="{StaticResource TextSecondaryBrush}"
+                                   FontSize="{StaticResource FontSizeSmall}" />
+                        <TextBlock x:Name="SearchEmptyHint"
+                                   Grid.Row="1"
+                                   Margin="0,14,0,0"
+                                   HorizontalAlignment="Center"
+                                   Text="没有找到匹配的记录"
+                                   AutomationProperties.AutomationId="SearchEmptyHint"
+                                   Foreground="{StaticResource TextSecondaryBrush}"
+                                   Visibility="Collapsed" />
+                        <FlowDocumentScrollViewer x:Name="SearchDocViewer"
+                                                  Grid.Row="1"
+                                                  AutomationProperties.AutomationId="SearchDoc"
+                                                  MaxHeight="320"
+                                                  Margin="0,2,0,0"
+                                                  Padding="0"
+                                                  Background="Transparent"
+                                                  BorderThickness="0"
+                                                  IsSelectionEnabled="True"
+                                                  IsToolBarVisible="False"
+                                                  VerticalScrollBarVisibility="Auto"
+                                                  HorizontalScrollBarVisibility="Hidden"
+                                                  PreviewMouseLeftButtonDown="OnDocMouseLeftButtonDown"
+                                                  PreviewMouseLeftButtonUp="OnDocMouseLeftButtonUp" />
+                    </Grid>
+                    <!-- 复制（纯文本，无需先导出文件）/ 导出 Markdown -->
+                    <StackPanel Orientation="Horizontal"
+                                HorizontalAlignment="Right"
+                                Margin="0,12,0,0">
+                        <Button x:Name="CopyButton"
+                                Content="复制"
+                                Padding="14,6"
+                                Margin="0,0,8,0"
+                                ToolTip="复制当前页内容（纯文本）"
+                                AutomationProperties.AutomationId="BtnCopy"
+                                Click="OnCopyClick" />
+                        <Button x:Name="ExportButton"
+                                Content="导出 Markdown"
+                                Padding="14,6"
+                                AutomationProperties.AutomationId="BtnExport"
+                                Click="OnExportClick" />
+                    </StackPanel>
                 </StackPanel>
                 <!-- 自绘提示 Toast（成功/失败），叠于卡片底部，非原生对话框 -->
                 <Border x:Name="ExportToast"
@@ -245,6 +335,52 @@
                                TextWrapping="Wrap"
                                Foreground="{StaticResource TextPrimaryBrush}" />
                 </Border>
+                <!-- 历史条目编辑浮层：双击汇总正文中的条目行打开；Enter 保存、
+                     Shift+Enter 换行、Esc 取消（时间戳不变，保存后自动刷新当前视图）。 -->
+                <Grid x:Name="HistoryEditLayer"
+                      Background="#66000000"
+                      Visibility="Collapsed"
+                      AutomationProperties.AutomationId="HistoryEditLayer">
+                    <Border Background="{StaticResource ToastBackgroundBrush}"
+                            BorderBrush="{StaticResource CardBorderBrush}"
+                            BorderThickness="1"
+                            CornerRadius="10"
+                            Padding="14"
+                            Margin="28"
+                            VerticalAlignment="Center">
+                        <StackPanel>
+                            <TextBlock Text="编辑记录"
+                                       FontWeight="SemiBold"
+                                       FontSize="{StaticResource FontSizeBody}" />
+                            <TextBox x:Name="HistoryEditBox"
+                                     Margin="0,8,0,0"
+                                     Height="92"
+                                     AcceptsReturn="True"
+                                     TextWrapping="Wrap"
+                                     VerticalScrollBarVisibility="Auto"
+                                     VerticalContentAlignment="Top"
+                                     AutomationProperties.AutomationId="HistoryEditBox"
+                                     PreviewKeyDown="OnHistoryEditKeyDown" />
+                            <TextBlock Margin="0,4,0,0"
+                                       FontSize="{StaticResource FontSizeSmall}"
+                                       Foreground="{StaticResource TextSecondaryBrush}"
+                                       Text="Enter 保存 · Shift+Enter 换行 · Esc 取消" />
+                            <StackPanel Orientation="Horizontal"
+                                        HorizontalAlignment="Right"
+                                        Margin="0,8,0,0">
+                                <Button Content="取消"
+                                        Padding="12,5"
+                                        Margin="0,0,8,0"
+                                        AutomationProperties.AutomationId="BtnHistoryEditCancel"
+                                        Click="OnHistoryEditCancelClick" />
+                                <Button Content="保存"
+                                        Padding="14,5"
+                                        AutomationProperties.AutomationId="BtnHistoryEditSave"
+                                        Click="OnHistoryEditSaveClick" />
+                            </StackPanel>
+                        </StackPanel>
+                    </Border>
+                </Grid>
             </Grid>
         </Border>
     </Grid>

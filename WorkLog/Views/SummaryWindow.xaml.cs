@@ -13,7 +13,7 @@ using WorkLog.Services;
 // WPF + WinForms 双启用：以下类型与 WinForms 同名，按项目约定用 using 别名消歧。
 using KeyEventArgs = System.Windows.Input.KeyEventArgs;
 using Brush = System.Windows.Media.Brush;
-using Panel = System.Windows.Controls.Panel;
+using FontFamily = System.Windows.Media.FontFamily;
 using SaveFileDialog = Microsoft.Win32.SaveFileDialog;
 
 namespace WorkLog.Views;
@@ -38,7 +38,23 @@ public partial class SummaryWindow : Window
     private DateTime _selectedDate = DateTime.Today;
     private List<Entry> _weekEntries = new();
     private List<Entry> _monthEntries = new();
+    private List<Entry> _dateEntries = new();
     private DispatcherTimer? _toastTimer;
+
+    // ---- 全库搜索 ----
+    /// <summary>输入防抖定时器（250ms；Enter 立即搜索）。</summary>
+    private readonly DispatcherTimer _searchTimer = new() { Interval = TimeSpan.FromMilliseconds(250) };
+    /// <summary>当前搜索关键字（仅搜索激活时有意义）。</summary>
+    private string _searchKeyword = string.Empty;
+    /// <summary>是否处于搜索态（搜索态隐藏 Tab，复制/导出使用搜索结果）。</summary>
+    private bool _searchActive;
+    private List<Entry> _searchEntries = new();
+    /// <summary>各正文视图最近一次构建的"段落 → 条目"映射：双击正文行据此定位要编辑哪条。</summary>
+    private readonly Dictionary<FlowDocumentScrollViewer, Dictionary<Paragraph, Entry>> _docEntryMaps = new();
+    /// <summary>当前正在浮层中编辑的条目（null = 浮层关闭）。</summary>
+    private Entry? _editingEntry;
+    /// <summary>双击正文后等待 MouseUp 再读取选区（双击选区在 Down 内部处理后才更新）。</summary>
+    private FlowDocumentScrollViewer? _pendingDocDoubleClick;
 
     /// <summary>
     /// 仅用于级联定位的锚窗口（todo 29）：汇总窗口已脱离 Owner 关系（独立顶层窗口，
@@ -64,6 +80,13 @@ public partial class SummaryWindow : Window
         }
         // todo 17 多层背景：与 MainWidget 同一入口——底层背景图/渐变 + 中层遮罩。
         CardBackground.Apply(CardImageLayer, CardShadeLayer, settings);
+
+        // 搜索防抖：输入停顿 250ms 后查询（避免逐键查库）；Enter 走 OnSearchBoxKeyDown 立即查询。
+        _searchTimer.Tick += (_, _) =>
+        {
+            _searchTimer.Stop();
+            RunSearch();
+        };
     }
 
     /// <summary>
@@ -75,6 +98,12 @@ public partial class SummaryWindow : Window
         get => _selectedTab;
         set
         {
+            // 窗口实例被复用（托盘/便签再次打开）：先退出上次残留的搜索态，
+            // 否则会继续显示旧搜索结果而不是用户请求的 Tab。
+            if (_searchActive)
+            {
+                SearchBox.Clear();
+            }
             var tab = value switch
             {
                 TabMonth => TabMonth,
@@ -145,16 +174,110 @@ public partial class SummaryWindow : Window
         base.OnClosed(e);
     }
 
+    /// <summary>Esc 分层处理：先取消编辑浮层 → 再清除搜索 → 都没有才关闭窗口；Ctrl+F 聚焦搜索。</summary>
     private void OnPreviewKeyDown(object sender, KeyEventArgs e)
     {
         if (e.Key == Key.Escape)
         {
+            if (_editingEntry is not null)
+            {
+                e.Handled = true;
+                CloseHistoryEditor();
+                return;
+            }
+            if (_searchActive)
+            {
+                e.Handled = true;
+                SearchBox.Clear();
+                return;
+            }
             e.Handled = true;
             FadeOutAndClose();
+        }
+        else if (e.Key == Key.F && (Keyboard.Modifiers & ModifierKeys.Control) != 0
+                 && _editingEntry is null)
+        {
+            e.Handled = true;
+            SearchBox.Focus();
+            SearchBox.SelectAll();
         }
     }
 
     private void OnCloseClick(object sender, RoutedEventArgs e) => FadeOutAndClose();
+
+    // ---------------- 全库搜索（跨周/月/全部历史） ----------------
+
+    /// <summary>输入变化 → 重置防抖；清空则立即退出搜索态（恢复原 Tab）。</summary>
+    private void OnSearchTextChanged(object sender, TextChangedEventArgs e)
+    {
+        _searchTimer.Stop();
+        if (string.IsNullOrWhiteSpace(SearchBox.Text))
+        {
+            if (_searchActive)
+            {
+                ExitSearchMode();
+            }
+            return;
+        }
+        _searchTimer.Start();
+    }
+
+    /// <summary>搜索框内 Enter 立即查询；Esc 清除搜索（不关闭窗口）。</summary>
+    private void OnSearchBoxKeyDown(object sender, KeyEventArgs e)
+    {
+        if (e.Key == Key.Enter)
+        {
+            e.Handled = true;
+            _searchTimer.Stop();
+            RunSearch();
+        }
+        else if (e.Key == Key.Escape)
+        {
+            e.Handled = true;
+            SearchBox.Clear();
+        }
+    }
+
+    private void OnSearchClearClick(object sender, RoutedEventArgs e) => SearchBox.Clear();
+
+    /// <summary>
+    /// 执行搜索：隐藏 Tab、显示结果面板，组头带年份（搜索结果可跨年）。
+    /// 无结果时显示空态提示；结果同时供复制/导出使用。
+    /// </summary>
+    private void RunSearch()
+    {
+        var keyword = (SearchBox.Text ?? string.Empty).Trim();
+        if (keyword.Length == 0)
+        {
+            ExitSearchMode();
+            return;
+        }
+        _searchKeyword = keyword;
+        _searchActive = true;
+        _searchEntries = _store.SearchEntries(keyword);
+
+        MainTabs.Visibility = Visibility.Collapsed;
+        SearchPanel.Visibility = Visibility.Visible;
+        SearchStatsText.Text = $"找到 {_searchEntries.Count} 条";
+
+        bool empty = _searchEntries.Count == 0;
+        SearchEmptyHint.Visibility = empty ? Visibility.Visible : Visibility.Collapsed;
+        SearchDocViewer.Visibility = empty ? Visibility.Collapsed : Visibility.Visible;
+        TitleText.Text = $"🔍 搜索：{keyword}";
+        BuildDocument(SearchDocViewer, _searchEntries, includeYear: true);
+    }
+
+    /// <summary>退出搜索态：恢复 Tab 与对应 Tab 的标题/统计/正文。</summary>
+    private void ExitSearchMode()
+    {
+        _searchTimer.Stop();
+        _searchActive = false;
+        _searchKeyword = string.Empty;
+        _searchEntries = new List<Entry>();
+        SearchPanel.Visibility = Visibility.Collapsed;
+        MainTabs.Visibility = Visibility.Visible;
+        RefreshCurrent();
+    }
 
     // ---------------- 数据刷新（切换 Tab 时刷新） ----------------
 
@@ -192,7 +315,7 @@ public partial class SummaryWindow : Window
         _weekEntries = _store.GetEntries(range.Start, range.End);
         WeekStatsText.Text = $"共 {_weekEntries.Count} 条";
         TitleText.Text = "📊 本周汇总";
-        BuildGroupList(WeekGroupList, _weekEntries);
+        BuildDocument(WeekDocViewer, _weekEntries);
     }
 
     private void RefreshMonth()
@@ -202,7 +325,7 @@ public partial class SummaryWindow : Window
         _monthEntries = _store.GetEntries(range.Start, range.End);
         MonthStatsText.Text = $"共 {_monthEntries.Count} 条";
         TitleText.Text = "📊 本月汇总";
-        BuildGroupList(MonthGroupList, _monthEntries);
+        BuildDocument(MonthDocViewer, _monthEntries);
     }
 
     // ---------------- 按日期浏览（todo 14） ----------------
@@ -231,32 +354,45 @@ public partial class SummaryWindow : Window
     {
         var dayStart = _selectedDate.Date;
         var dayEnd = dayStart.AddDays(1).AddMilliseconds(-1);
-        var entries = _store.GetEntries(dayStart, dayEnd);
+        _dateEntries = _store.GetEntries(dayStart, dayEnd);
 
         DateNavLabel.Text = $"{_selectedDate.Month}月{_selectedDate.Day}日 周{WeekdayCn(_selectedDate.DayOfWeek)}";
-        DateStatsText.Text = $"共 {entries.Count} 条";
+        DateStatsText.Text = $"共 {_dateEntries.Count} 条";
         DateNextButton.IsEnabled = _selectedDate < DateTime.Today;
-        DateEmptyHint.Visibility = entries.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
-        DateGroupScroll.Visibility = entries.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
-        BuildGroupList(DateGroupList, entries);
+        DateEmptyHint.Visibility = _dateEntries.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+        DateDocViewer.Visibility = _dateEntries.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
+        BuildDocument(DateDocViewer, _dateEntries);
         TitleText.Text = $"📊 {DateNavLabel.Text}";
     }
 
     /// <summary>
-    /// 按日分组渲染（与 MarkdownReport 同源口径）：日期升序、日内时间升序；
-    /// 组头 `M月d日（周X）· n 条`，条目 `HH:mm 内容`。
+    /// 按日分组渲染为 FlowDocument（与 MarkdownReport 同源口径）：日期升序、日内时间升序；
+    /// 组头 `M月d日（周X）· n 条`（搜索结果 includeYear=true 带年份，跨年不歧义），
+    /// 条目 `HH:mm 内容`。FlowDocumentScrollViewer 原生支持鼠标拖选 + Ctrl+C（可只复制
+    /// 片段），比 TextBlock 列表更符合"不导出也能复制"的诉求；不设置 ColumnWidth/PageWidth，
+    /// 默认按视口宽度单列连续排版。构建时记录 段落→条目 映射，供双击进入编辑。
     /// </summary>
-    private void BuildGroupList(Panel list, IEnumerable<Entry> entries)
+    private void BuildDocument(
+        FlowDocumentScrollViewer viewer, IEnumerable<Entry> entries, bool includeYear = false)
     {
-        list.Children.Clear();
         var primary = (Brush)FindResource("TextPrimaryBrush");
         var secondary = (Brush)FindResource("TextSecondaryBrush");
+        var doc = new FlowDocument
+        {
+            PagePadding = new Thickness(0),
+            FontFamily = (FontFamily)FindResource("AppFontFamily"),
+            FontSize = (double)FindResource("FontSizeBody"),
+            Foreground = primary,
+        };
+        var map = new Dictionary<Paragraph, Entry>();
 
         foreach (var day in entries.OrderBy(e => e.Timestamp).GroupBy(e => e.Timestamp.Date))
         {
-            list.Children.Add(new TextBlock
+            var header = includeYear
+                ? $"{day.Key:yyyy年M月d日}（周{WeekdayCn(day.Key.DayOfWeek)}）· {day.Count()} 条"
+                : $"{day.Key.Month}月{day.Key.Day}日（周{WeekdayCn(day.Key.DayOfWeek)}）· {day.Count()} 条";
+            doc.Blocks.Add(new Paragraph(new Run(header))
             {
-                Text = $"{day.Key.Month}月{day.Key.Day}日（周{WeekdayCn(day.Key.DayOfWeek)}）· {day.Count()} 条",
                 Foreground = primary,
                 FontWeight = FontWeights.SemiBold,
                 FontSize = (double)FindResource("FontSizeSmall"),
@@ -264,43 +400,234 @@ public partial class SummaryWindow : Window
             });
             foreach (var entry in day)
             {
-                var row = new TextBlock
+                var row = new Paragraph
                 {
                     Margin = new Thickness(0, 1, 0, 1),
-                    TextTrimming = TextTrimming.CharacterEllipsis,
                 };
+                map[row] = entry;
                 row.Inlines.Add(new Run(entry.Timestamp.ToString("HH:mm"))
                 {
                     Foreground = secondary,
                 });
-                row.Inlines.Add(new Run(" " + entry.Content));
-                list.Children.Add(row);
+                row.Inlines.Add(new Run(" " + entry.Content)
+                {
+                    Foreground = primary,
+                });
+                doc.Blocks.Add(row);
             }
         }
+
+        _docEntryMaps[viewer] = map;
+        viewer.Document = doc;
+    }
+
+    // ---------------- 历史条目编辑（双击正文行 → 浮层，Enter 保存 / Esc 取消） ----------------
+
+    /// <summary>双击正文中的条目行 → 打开编辑浮层（组头/空白处双击无操作）。
+    /// FlowDocument 没有公开的坐标命中接口，改用双击产生的选区；选区的词选择由内部
+    /// 视图在 MouseDown 处理，故这里只登记，等 MouseUp（选区已就绪）再定位段落。</summary>
+    private void OnDocMouseLeftButtonDown(object sender, MouseButtonEventArgs e)
+    {
+        if (sender is not FlowDocumentScrollViewer viewer)
+        {
+            return;
+        }
+        if (e.ClickCount == 2)
+        {
+            _pendingDocDoubleClick = viewer;
+        }
+        else
+        {
+            // 单击（含双击序列的第一次）：作废上一条未配对的双击标记，
+            // 避免在文档外松开鼠标后，下一次普通点击误开编辑浮层。
+            _pendingDocDoubleClick = null;
+        }
+    }
+
+    private void OnDocMouseLeftButtonUp(object sender, MouseButtonEventArgs e)
+    {
+        if (_pendingDocDoubleClick is not { } viewer || sender is not FlowDocumentScrollViewer upViewer
+            || !ReferenceEquals(viewer, upViewer))
+        {
+            return;
+        }
+        _pendingDocDoubleClick = null;
+        TryOpenHistoryEditorFromSelection(viewer);
+        // 兜底：个别时序下选区在 Up 之后才落定，Background 优先级再试一次（幂等）。
+        viewer.Dispatcher.BeginInvoke(DispatcherPriority.Background,
+            () => TryOpenHistoryEditorFromSelection(viewer));
+    }
+
+    /// <summary>用当前选区所在段落定位条目；组头/空白/无选区时静默返回。</summary>
+    private void TryOpenHistoryEditorFromSelection(FlowDocumentScrollViewer viewer)
+    {
+        if (_editingEntry is not null)
+        {
+            return;
+        }
+        if (!_docEntryMaps.TryGetValue(viewer, out var map))
+        {
+            return;
+        }
+        var paragraph = viewer.Selection?.Start?.Paragraph;
+        if (paragraph is null || !map.TryGetValue(paragraph, out var entry))
+        {
+            return;
+        }
+        OpenHistoryEditor(entry);
+    }
+
+    private void OpenHistoryEditor(Entry entry)
+    {
+        _editingEntry = entry;
+        HistoryEditBox.Text = entry.Content;
+        HistoryEditLayer.Visibility = Visibility.Visible;
+        // 浮层从 Collapsed 变可见后布局完成才能聚焦：Input 优先级足够。
+        // 显式 Activate + Keyboard.Focus：双击/自动唤起时窗口可能未处于激活态，
+        // 仅 Control.Focus() 会失败，导致后续输入落到文档选区而不是编辑框。
+        HistoryEditBox.Dispatcher.BeginInvoke(DispatcherPriority.Input, () =>
+        {
+            Activate();
+            HistoryEditBox.Focus();
+            Keyboard.Focus(HistoryEditBox);
+            HistoryEditBox.SelectAll();
+        });
+    }
+
+    /// <summary>Enter（无 Shift）保存；Shift+Enter 交给 TextBox 插入换行；Esc 由窗口层取消。</summary>
+    private void OnHistoryEditKeyDown(object sender, KeyEventArgs e)
+    {
+        if (e.Key != Key.Enter || (Keyboard.Modifiers & ModifierKeys.Shift) != 0)
+        {
+            return;
+        }
+        e.Handled = true;
+        CommitHistoryEdit();
+    }
+
+    private void OnHistoryEditSaveClick(object sender, RoutedEventArgs e) => CommitHistoryEdit();
+
+    private void OnHistoryEditCancelClick(object sender, RoutedEventArgs e) => CloseHistoryEditor();
+
+    /// <summary>
+    /// 保存历史编辑：trim 后为空视为误操作（保留浮层并提示，不删除条目）；更新失败时
+    /// 保留浮层让用户复制内容后重试；成功后关闭浮层、刷新当前视图（搜索/年份分组保持）
+    /// 并同步便签今日列表（若正在编辑的条目属于今天）。
+    /// </summary>
+    private void CommitHistoryEdit()
+    {
+        if (_editingEntry is not { } entry)
+        {
+            return;
+        }
+        var text = HistoryEditBox.Text.Trim();
+        if (text.Length == 0)
+        {
+            ShowToast("内容不能为空（未保存）");
+            return;
+        }
+        if (!_store.UpdateEntry(entry.Id, text))
+        {
+            ShowToast("保存失败，请重试");
+            return;
+        }
+
+        CloseHistoryEditor();
+        if (_searchActive)
+        {
+            RunSearch();
+        }
+        else
+        {
+            RefreshCurrent();
+        }
+        // WPF + WinForms 双启用：Application 类型有二义性，显式限定 System.Windows。
+        (System.Windows.Application.Current.MainWindow as MainWidget)?.RefreshFromStore();
+        ShowToast("已保存");
+    }
+
+    private void CloseHistoryEditor()
+    {
+        _editingEntry = null;
+        HistoryEditLayer.Visibility = Visibility.Collapsed;
     }
 
     private static string WeekdayCn(DayOfWeek dow) => "日一二三四五六日"[(int)dow].ToString();
 
-    // ---------------- 导出 Markdown（SaveFileDialog） ----------------
+    // ---------------- 复制 / 导出（共用同一报告源，按当前 Tab 生成） ----------------
+
+    /// <summary>
+    /// 当前 Tab 的报告源：Markdown（导出）与纯文本（复制）同源生成，避免两种输出口径漂移。
+    /// 按日期 Tab 导出所选日期（旧实现 else 分支落到"本周"，是既有缺陷）。
+    /// </summary>
+    private (string Markdown, string PlainText, string DefaultName, int Count) BuildCurrentReport()
+    {
+        // 搜索态：复制/导出跟随搜索结果（而不是背后未显示的 Tab）。
+        if (_searchActive)
+        {
+            var searchTitle = $"搜索「{_searchKeyword}」";
+            return (
+                MarkdownReport.BuildMarkdown(_searchEntries, searchTitle, "", includeYear: true),
+                MarkdownReport.BuildPlainText(_searchEntries, searchTitle, "", includeYear: true),
+                $"工作日志-搜索-{DateTime.Now:yyyyMMdd-HHmmss}.md",
+                _searchEntries.Count);
+        }
+
+        var now = DateTime.Now;
+        switch (_selectedTab)
+        {
+            case TabMonth:
+            {
+                var title = $"{now.Year}年{now.Month}月工作日志";
+                return (
+                    MarkdownReport.BuildMarkdown(_monthEntries, title, ""),
+                    MarkdownReport.BuildPlainText(_monthEntries, title, ""),
+                    $"工作日志-{now:yyyy-MM}.md",
+                    _monthEntries.Count);
+            }
+            case TabDate:
+            {
+                var title = $"{_selectedDate:yyyy年M月d日}工作日志";
+                return (
+                    MarkdownReport.BuildMarkdown(_dateEntries, title, ""),
+                    MarkdownReport.BuildPlainText(_dateEntries, title, ""),
+                    $"工作日志-{_selectedDate:yyyy-MM-dd}.md",
+                    _dateEntries.Count);
+            }
+            default:
+            {
+                var range = WeekRange.Get(now);
+                const string title = "本周工作日志";
+                var label = $"（{range.Start:yyyy-MM-dd} ~ {range.End:yyyy-MM-dd}）";
+                return (
+                    MarkdownReport.BuildMarkdown(_weekEntries, title, label),
+                    MarkdownReport.BuildPlainText(_weekEntries, title, label),
+                    "工作日志-本周.md",
+                    _weekEntries.Count);
+            }
+        }
+    }
+
+    /// <summary>复制当前页内容（纯文本，可直接粘贴）。剪贴板可能被其他进程占用：
+    /// SetText 失败自绘提示，绝不崩溃（与导出的失败处理同一语义）。</summary>
+    private void OnCopyClick(object sender, RoutedEventArgs e)
+    {
+        var (_, plainText, _, count) = BuildCurrentReport();
+        try
+        {
+            // WPF + WinForms 双启用：Clipboard 类型有二义性，显式限定 System.Windows。
+            System.Windows.Clipboard.SetText(plainText);
+            ShowToast($"已复制当前页内容（{count} 条）");
+        }
+        catch (Exception)
+        {
+            ShowToast("复制失败，请重试");
+        }
+    }
 
     private void OnExportClick(object sender, RoutedEventArgs e)
     {
-        var now = DateTime.Now;
-        string markdown;
-        string defaultName;
-        if (_selectedTab == TabMonth)
-        {
-            markdown = MarkdownReport.BuildMarkdown(
-                _monthEntries, $"{now.Year}年{now.Month}月工作日志", "");
-            defaultName = $"工作日志-{now:yyyy-MM}.md";
-        }
-        else
-        {
-            var range = WeekRange.Get(now);
-            markdown = MarkdownReport.BuildMarkdown(
-                _weekEntries, "本周工作日志", $"（{range.Start:yyyy-MM-dd} ~ {range.End:yyyy-MM-dd}）");
-            defaultName = "工作日志-本周.md";
-        }
+        var (markdown, _, defaultName, _) = BuildCurrentReport();
 
         var dialog = new SaveFileDialog
         {
