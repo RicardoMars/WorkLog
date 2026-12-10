@@ -2,6 +2,7 @@ using System.IO;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 using System.Windows.Documents;
 using System.Windows.Input;
 using System.Windows.Interop;
@@ -12,6 +13,7 @@ using WorkLog.Models;
 using WorkLog.Services;
 // WPF + WinForms 双启用：以下类型与 WinForms 同名，按项目约定用 using 别名消歧。
 using KeyEventArgs = System.Windows.Input.KeyEventArgs;
+using Button = System.Windows.Controls.Button;
 using Brush = System.Windows.Media.Brush;
 using FontFamily = System.Windows.Media.FontFamily;
 using SaveFileDialog = Microsoft.Win32.SaveFileDialog;
@@ -19,7 +21,8 @@ using SaveFileDialog = Microsoft.Win32.SaveFileDialog;
 namespace WorkLog.Views;
 
 /// <summary>
-/// 汇总窗口（todo 7 + todo 14）：本周/本月/按日期 Tab + 按日分组 + 统计行 + 导出 Markdown。
+/// 汇总窗口（todo 7 + todo 14）：本周/按月（可浏览任意年/月）/按日期 Tab + 按日分组 +
+/// 统计行 + 导出 Markdown。
 /// 复用 MainWidget 样式常量（圆角卡片、半透明渐变、投影、200ms 淡入）；
 /// 数据来自 EntryStore.GetEntries(WeekRange/MonthRange/单日闭区间)，分组口径与
 /// MarkdownReport.BuildMarkdown 同源（组头 `M月d日（周X）· n 条`、条目 `HH:mm 内容`）。
@@ -36,6 +39,10 @@ public partial class SummaryWindow : Window
     private readonly EntryStore _store;
     private string _selectedTab = TabWeek;
     private DateTime _selectedDate = DateTime.Today;
+    /// <summary>按月 Tab 的月份游标：任意年/月的 1 日 00:00:00（统计行、标题、按日分组、导出都以它为口径）。</summary>
+    private DateTime _selectedMonth = MonthRange.FirstDay(DateTime.Today);
+    /// <summary>年月选择浮层的年份游标（独立于 _selectedMonth：翻年不立即改数据，点具体月份才生效）。</summary>
+    private int _pickerYear = DateTime.Today.Year;
     private List<Entry> _weekEntries = new();
     private List<Entry> _monthEntries = new();
     private List<Entry> _dateEntries = new();
@@ -81,6 +88,10 @@ public partial class SummaryWindow : Window
         // todo 17 多层背景：与 MainWidget 同一入口——底层背景图/渐变 + 中层遮罩。
         CardBackground.Apply(CardImageLayer, CardShadeLayer, settings);
 
+        // 年月选择浮层贴住「月份标题」按钮：ElementName 绑定在 Tab 内容尚未可视化时不可靠，
+        // 这里直接赋值（浮层只在「按月」页签可见时才会被点击，此时目标已存在）。
+        MonthPickerPopup.PlacementTarget = MonthNavButton;
+
         // 搜索防抖：输入停顿 250ms 后查询（避免逐键查库）；Enter 走 OnSearchBoxKeyDown 立即查询。
         _searchTimer.Tick += (_, _) =>
         {
@@ -110,6 +121,12 @@ public partial class SummaryWindow : Window
                 TabDate => TabDate,
                 _ => TabWeek,
             };
+            // 外部请求「本月汇总」（便签按钮/托盘菜单）语义固定为当前月：每次请求都把月份
+            // 游标拨回本月；窗口内自己 ◀/▶ 翻月份只改 _selectedMonth，不经过这里。
+            if (tab == TabMonth)
+            {
+                _selectedMonth = MonthRange.FirstDay(DateTime.Today);
+            }
             if (_selectedTab != tab)
             {
                 _selectedTab = tab;
@@ -179,6 +196,13 @@ public partial class SummaryWindow : Window
     {
         if (e.Key == Key.Escape)
         {
+            // 弹层按"自上而下"顺序关闭：年月选择浮层 → 历史编辑浮层 → 搜索 → 窗口。
+            if (MonthPickerPopup.IsOpen)
+            {
+                e.Handled = true;
+                MonthPickerPopup.IsOpen = false;
+                return;
+            }
             if (_editingEntry is not null)
             {
                 e.Handled = true;
@@ -318,14 +342,132 @@ public partial class SummaryWindow : Window
         BuildDocument(WeekDocViewer, _weekEntries);
     }
 
+    /// <summary>
+    /// 刷新「按月」Tab：所选月份（默认当前月，可经 ◀/▶ 或年月选择浮层跳到任意历史年/月）
+    /// 的闭区间条目 + 月份标题 + 统计行 + 空态。区间口径仍由 MonthRange 提供，与本周/按日期同源。
+    /// </summary>
     private void RefreshMonth()
     {
-        var now = DateTime.Now;
-        var range = MonthRange.Get(now);
+        var range = MonthRange.Get(_selectedMonth);
         _monthEntries = _store.GetEntries(range.Start, range.End);
+
+        MonthNavLabel.Text = MonthRange.Label(_selectedMonth);
         MonthStatsText.Text = $"共 {_monthEntries.Count} 条";
-        TitleText.Text = "📊 本月汇总";
+        // 未来月份必然为空：当前月就是上限，翻过去只会误导成"数据丢了"。
+        MonthNextButton.IsEnabled = MonthRange.CanAdvance(_selectedMonth, DateTime.Today);
+        bool empty = _monthEntries.Count == 0;
+        MonthEmptyHint.Visibility = empty ? Visibility.Visible : Visibility.Collapsed;
+        MonthDocViewer.Visibility = empty ? Visibility.Collapsed : Visibility.Visible;
         BuildDocument(MonthDocViewer, _monthEntries);
+        TitleText.Text = $"📊 {MonthRange.Label(_selectedMonth)}汇总";
+    }
+
+    // ---------------- 月份导航（◀/▶ 与任意年/月选择浮层） ----------------
+
+    private void OnMonthPrevClick(object sender, RoutedEventArgs e) => MoveMonth(-1);
+
+    private void OnMonthNextClick(object sender, RoutedEventArgs e) => MoveMonth(1);
+
+    /// <summary>翻月份：向未来必须仍在当前月之前（当前月即上限，不翻进空月）。</summary>
+    private void MoveMonth(int delta)
+    {
+        if (delta > 0 && !MonthRange.CanAdvance(_selectedMonth, DateTime.Today))
+        {
+            return;
+        }
+        _selectedMonth = MonthRange.Shift(_selectedMonth, delta);
+        RefreshMonth();
+    }
+
+    /// <summary>点月份标题 → 打开年月选择浮层（年份游标从当前查看的月份开始）。</summary>
+    private void OnMonthNavClick(object sender, RoutedEventArgs e)
+    {
+        _pickerYear = _selectedMonth.Year;
+        RebuildMonthPicker();
+        MonthPickerPopup.IsOpen = true;
+    }
+
+    private void OnPickerYearPrevClick(object sender, RoutedEventArgs e)
+    {
+        if (_pickerYear > DateTime.MinValue.Year)
+        {
+            _pickerYear--;
+            RebuildMonthPicker();
+        }
+    }
+
+    private void OnPickerYearNextClick(object sender, RoutedEventArgs e)
+    {
+        // 未来年份整年都没有数据：不能翻过今年（具体月份另有"当前月"逐个禁用）。
+        if (_pickerYear < DateTime.Today.Year)
+        {
+            _pickerYear++;
+            RebuildMonthPicker();
+        }
+    }
+
+    private void OnPickerMonthClick(object sender, RoutedEventArgs e)
+    {
+        if (sender is not Button { Tag: int month })
+        {
+            return;
+        }
+        SelectMonth(new DateTime(_pickerYear, month, 1));
+        MonthPickerPopup.IsOpen = false;
+    }
+
+    private void OnPickerThisMonthClick(object sender, RoutedEventArgs e)
+    {
+        SelectMonth(MonthRange.FirstDay(DateTime.Today));
+        MonthPickerPopup.IsOpen = false;
+    }
+
+    /// <summary>落到选定月份并刷新（浮层只在「按月」页签可见，搜索态守卫是防御性的）。</summary>
+    private void SelectMonth(DateTime month)
+    {
+        _selectedMonth = MonthRange.FirstDay(month);
+        if (_searchActive)
+        {
+            SearchBox.Clear();
+        }
+        RefreshMonth();
+    }
+
+    /// <summary>
+    /// 重建年月选择浮层：12 个月按钮由代码生成（而不是在 XAML 里复制 12 份），未来月份禁用、
+    /// 当前查看的月份用强调色标出；样式沿用 App.xaml 的隐式 Button 样式。
+    /// </summary>
+    private void RebuildMonthPicker()
+    {
+        PickerYearText.Text = $"{_pickerYear}年";
+        PickerYearNextButton.IsEnabled = _pickerYear < DateTime.Today.Year;
+
+        PickerMonthGrid.Children.Clear();
+        var todayMonth = MonthRange.FirstDay(DateTime.Today);
+        var currentMonth = MonthRange.FirstDay(_selectedMonth);
+        var accent = (Brush)FindResource("AccentBrush");
+        var fontSize = (double)FindResource("FontSizeSmall");
+        for (int month = 1; month <= 12; month++)
+        {
+            var cell = new DateTime(_pickerYear, month, 1);
+            var button = new Button
+            {
+                Content = $"{month}月",
+                Tag = month,
+                Height = 30,
+                Margin = new Thickness(2),
+                Padding = new Thickness(0),
+                FontSize = fontSize,
+                IsEnabled = cell <= todayMonth,
+            };
+            if (cell == currentMonth)
+            {
+                button.Background = accent;
+            }
+            AutomationProperties.SetAutomationId(button, $"BtnPickerMonth{month:00}");
+            button.Click += OnPickerMonthClick;
+            PickerMonthGrid.Children.Add(button);
+        }
     }
 
     // ---------------- 按日期浏览（todo 14） ----------------
@@ -578,11 +720,12 @@ public partial class SummaryWindow : Window
         {
             case TabMonth:
             {
-                var title = $"{now.Year}年{now.Month}月工作日志";
+                // 导出跟随「按月」页签当前查看的月份（可为任意历史年/月）。
+                var title = $"{MonthRange.Label(_selectedMonth)}工作日志";
                 return (
                     MarkdownReport.BuildMarkdown(_monthEntries, title, ""),
                     MarkdownReport.BuildPlainText(_monthEntries, title, ""),
-                    $"工作日志-{now:yyyy-MM}.md",
+                    $"工作日志-{MonthRange.FileStamp(_selectedMonth)}.md",
                     _monthEntries.Count);
             }
             case TabDate:

@@ -115,6 +115,82 @@ public class RangeTests
         Assert.Equal(0, range.Start.Millisecond);
     }
 
+    // ---------- 月游标（汇总"按月"页签：任意年/月浏览） ----------
+
+    [Fact]
+    public void FirstDay_AnyDayInMonth_NormalizesToFirstMidnight()
+    {
+        var first = MonthRange.FirstDay(new DateTime(2026, 7, 31, 23, 59, 59, 999));
+        Assert.Equal(new DateTime(2026, 7, 1, 0, 0, 0), first);
+    }
+
+    [Fact]
+    public void Shift_ForwardFrom31st_DoesNotOverflow()
+    {
+        // 先在 1 日上再 +1 月 = 2/1；直接对 1/31 AddMonths 会先钳到 2/28 再进位错月份
+        Assert.Equal(new DateTime(2026, 2, 1), MonthRange.Shift(new DateTime(2026, 1, 31), 1));
+    }
+
+    [Fact]
+    public void Shift_BackwardAcrossYear_GoesToDecemberOfPreviousYear()
+    {
+        Assert.Equal(new DateTime(2025, 12, 1), MonthRange.Shift(new DateTime(2026, 1, 15), -1));
+    }
+
+    [Fact]
+    public void Shift_ForwardAcrossYear_GoesToJanuaryOfNextYear()
+    {
+        Assert.Equal(new DateTime(2027, 1, 1), MonthRange.Shift(new DateTime(2026, 12, 1), 1));
+    }
+
+    [Fact]
+    public void Shift_Zero_KeepsSameMonthNormalized()
+    {
+        Assert.Equal(new DateTime(2026, 7, 1), MonthRange.Shift(new DateTime(2026, 7, 15), 0));
+    }
+
+    [Fact]
+    public void CanAdvance_CurrentMonth_False()
+    {
+        Assert.False(MonthRange.CanAdvance(new DateTime(2026, 7, 1), new DateTime(2026, 7, 20)));
+    }
+
+    [Fact]
+    public void CanAdvance_PastMonth_True()
+    {
+        Assert.True(MonthRange.CanAdvance(new DateTime(2026, 6, 30), new DateTime(2026, 7, 20)));
+    }
+
+    [Fact]
+    public void CanAdvance_FutureMonth_False()
+    {
+        Assert.False(MonthRange.CanAdvance(new DateTime(2026, 8, 1), new DateTime(2026, 7, 20)));
+    }
+
+    [Fact]
+    public void Label_UsesChineseYearMonthWithoutPadding()
+    {
+        Assert.Equal("2026年11月", MonthRange.Label(new DateTime(2026, 11, 15)));
+        Assert.Equal("2026年1月", MonthRange.Label(new DateTime(2026, 1, 1)));
+    }
+
+    [Fact]
+    public void FileStamp_ZeroPadsMonth()
+    {
+        Assert.Equal("2026-01", MonthRange.FileStamp(new DateTime(2026, 1, 5)));
+        Assert.Equal("2026-12", MonthRange.FileStamp(new DateTime(2026, 12, 31)));
+    }
+
+    [Fact]
+    public void Get_ArbitraryPastMonth_RangeMatchesThatMonth()
+    {
+        // 从上个月一直往前翻也能取到正确区间：2026-07 - 17 个月 = 2025-02（非闰年 28 天）
+        var month = MonthRange.Shift(new DateTime(2026, 7, 15), -17);
+        var range = MonthRange.Get(month);
+        Assert.Equal(new DateTime(2025, 2, 1, 0, 0, 0), range.Start);
+        Assert.Equal(new DateTime(2025, 2, 28, 23, 59, 59, 999), range.End);
+    }
+
     // ---------- TodayRange ----------
 
     [Fact]

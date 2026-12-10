@@ -128,7 +128,7 @@
                                 AutomationProperties.AutomationId="BtnSearchClear"
                                 Click="OnSearchClearClick" />
                     </Grid>
-                    <!-- 本周 / 本月 Tab：每 Tab 顶部统计行（共 N 条）+ 按日分组列表 -->
+                    <!-- 本周 / 按月（任意年/月）/ 按日期 Tab：每 Tab 顶部统计行（共 N 条）+ 按日分组列表 -->
                     <local:InvokableTabControl x:Name="MainTabs"
                                 Margin="0,10,0,0"
                                 Style="{StaticResource SummaryTabControlStyle}"
@@ -165,21 +165,69 @@
                                                   PreviewMouseLeftButtonUp="OnDocMouseLeftButtonUp" />
                             </Grid>
                         </TabItem>
-                        <TabItem Header="本月"
+                        <TabItem Header="按月"
                                  AutomationProperties.AutomationId="TabMonth"
                                  Style="{StaticResource SummaryTabItemStyle}">
                             <Grid Margin="0,8,0,0">
                                 <Grid.RowDefinitions>
                                     <RowDefinition Height="Auto" />
+                                    <RowDefinition Height="Auto" />
                                     <RowDefinition Height="*" />
                                 </Grid.RowDefinitions>
+                                <!-- 月份导航区：◀ 上一月 / 月份标题（点击弹出任意年/月选择）/ ▶ 下一月 -->
+                                <Grid Grid.Row="0">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <Button x:Name="MonthPrevButton"
+                                            Grid.Column="0"
+                                            Content="◀"
+                                            FontSize="13"
+                                            Padding="10,2"
+                                            ToolTip="上一个月"
+                                            AutomationProperties.AutomationId="BtnMonthPrev"
+                                            Click="OnMonthPrevClick" />
+                                    <Button x:Name="MonthNavButton"
+                                            Grid.Column="1"
+                                            Padding="12,3"
+                                            HorizontalAlignment="Center"
+                                            ToolTip="点击选择任意年 / 月"
+                                            AutomationProperties.AutomationId="BtnMonthNav"
+                                            Click="OnMonthNavClick">
+                                        <TextBlock x:Name="MonthNavLabel"
+                                                   FontWeight="SemiBold"
+                                                   VerticalAlignment="Center"
+                                                   AutomationProperties.AutomationId="MonthNavLabel" />
+                                    </Button>
+                                    <Button x:Name="MonthNextButton"
+                                            Grid.Column="2"
+                                            Content="▶"
+                                            FontSize="13"
+                                            Padding="10,2"
+                                            ToolTip="下一个月（不超过当前月）"
+                                            AutomationProperties.AutomationId="BtnMonthNext"
+                                            Click="OnMonthNextClick" />
+                                </Grid>
+                                <!-- 该月统计行 -->
                                 <TextBlock x:Name="MonthStatsText"
-                                           Grid.Row="0"
+                                           Grid.Row="1"
+                                           Margin="0,4,0,0"
                                            AutomationProperties.AutomationId="MonthStats"
                                            Foreground="{StaticResource TextSecondaryBrush}"
                                            FontSize="{StaticResource FontSizeSmall}" />
+                                <!-- 空态：该月无记录 -->
+                                <TextBlock x:Name="MonthEmptyHint"
+                                           Grid.Row="2"
+                                           Margin="0,14,0,0"
+                                           HorizontalAlignment="Center"
+                                           Text="该月没有记录"
+                                           AutomationProperties.AutomationId="MonthEmptyHint"
+                                           Foreground="{StaticResource TextSecondaryBrush}"
+                                           Visibility="Collapsed" />
                                 <FlowDocumentScrollViewer x:Name="MonthDocViewer"
-                                                          Grid.Row="1"
+                                                          Grid.Row="2"
                                                           AutomationProperties.AutomationId="MonthDoc"
                                                           MaxHeight="320"
                                                           Margin="0,2,0,0"
@@ -319,6 +367,66 @@
                                 Click="OnExportClick" />
                     </StackPanel>
                 </StackPanel>
+                <!-- 年月选择浮层（"按月"页签点月份标题弹出）：◀ 年 ▶ + 12 个月按钮 + 回到本月。
+                     PlacementTarget 在代码里指向月份标题按钮；浮层关闭由 StaysOpen=False 负责，
+                     Esc 在窗口 PreviewKeyDown 里优先关闭它。 -->
+                <Popup x:Name="MonthPickerPopup"
+                       Placement="Bottom"
+                       VerticalOffset="6"
+                       StaysOpen="False"
+                       AllowsTransparency="True"
+                       PopupAnimation="Fade">
+                    <!-- 不透明底色：浮层叠在强透明卡片/背景图之上，半透明底会让文字和背后
+                         条目文字混在一起（ToastBackgroundBrush 留给烟囱式提示用） -->
+                    <Border Background="{DynamicResource WindowBackgroundBrush}"
+                            BorderBrush="{StaticResource CardBorderBrush}"
+                            BorderThickness="1"
+                            CornerRadius="10"
+                            Padding="10,8">
+                        <StackPanel Width="196">
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <Button x:Name="PickerYearPrevButton"
+                                        Grid.Column="0"
+                                        Content="◀"
+                                        FontSize="12"
+                                        Padding="8,2"
+                                        ToolTip="上一年"
+                                        AutomationProperties.AutomationId="BtnPickerYearPrev"
+                                        Click="OnPickerYearPrevClick" />
+                                <TextBlock x:Name="PickerYearText"
+                                           Grid.Column="1"
+                                           HorizontalAlignment="Center"
+                                           VerticalAlignment="Center"
+                                           FontWeight="SemiBold"
+                                           AutomationProperties.AutomationId="PickerYear" />
+                                <Button x:Name="PickerYearNextButton"
+                                        Grid.Column="2"
+                                        Content="▶"
+                                        FontSize="12"
+                                        Padding="8,2"
+                                        ToolTip="下一年（不超过今年）"
+                                        AutomationProperties.AutomationId="BtnPickerYearNext"
+                                        Click="OnPickerYearNextClick" />
+                            </Grid>
+                            <!-- 12 个月按钮由代码生成（RebuildMonthPicker）：未来月份禁用、
+                                 当前查看的月份高亮，样式沿用 App.xaml 的隐式 Button 样式 -->
+                            <UniformGrid x:Name="PickerMonthGrid"
+                                         Columns="4"
+                                         Margin="0,6,0,0" />
+                            <Button Content="回到本月"
+                                    Height="28"
+                                    Margin="0,8,0,0"
+                                    Padding="10,4"
+                                    AutomationProperties.AutomationId="BtnPickerThisMonth"
+                                    Click="OnPickerThisMonthClick" />
+                        </StackPanel>
+                    </Border>
+                </Popup>
                 <!-- 自绘提示 Toast（成功/失败），叠于卡片底部，非原生对话框 -->
                 <Border x:Name="ExportToast"
                         Background="{StaticResource ToastBackgroundBrush}"
