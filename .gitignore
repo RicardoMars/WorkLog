@@ -15,3 +15,7 @@ obj/
 
 # Installer build output (release asset, never tracked)
 installer/output/
+
+# Local git credentials / secrets (never track)
+.git-credentials
+*.token
