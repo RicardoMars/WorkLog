@@ -1,9 +1,9 @@
 ; WorkLog 工作日志 — Inno Setup 安装脚本
 ; 编译：ISCC.exe installer.iss（Inno Setup 6）
-; 产物：installer\output\WorkLogSetup-0.6.0.exe
+; 产物：installer\output\WorkLogSetup-0.7.0.exe
 
 #define MyAppName "WorkLog 工作日志"
-#define MyAppVersion "0.6.0"
+#define MyAppVersion "0.7.0"
 #define MyAppPublisher "RicardoMars"
 #define MyAppExeName "WorkLog.exe"
 #define MyAppIcon "..\WorkLog\Assets\app.ico"

@@ -52,7 +52,7 @@
                         <Border x:Name="Bd"
                                 Background="Transparent"
                                 CornerRadius="8"
-                                Padding="14,5"
+                                Padding="12,5"
                                 Margin="0,0,6,0">
                             <ContentPresenter ContentSource="Header"
                                               HorizontalAlignment="Center"
@@ -90,9 +90,21 @@
                 <Border x:Name="CardShadeLayer"
                         CornerRadius="13"
                         IsHitTestVisible="False" />
-                <StackPanel Margin="18,16,18,16">
+                <!-- 内容区用 Grid + 星号行：窗口高度被 MaxHeight 钳住时由 Tab 内容行收缩
+                     （FlowDocument 自身滚动），底部「复制/导出」按钮永远不会被挤出窗口。 -->
+                <Grid Margin="18,16,18,16">
+                    <Grid.RowDefinitions>
+                        <!-- 标题行 -->
+                        <RowDefinition Height="Auto" />
+                        <!-- 搜索行 -->
+                        <RowDefinition Height="Auto" />
+                        <!-- Tab 内容 -->
+                        <RowDefinition Height="*" />
+                        <!-- 复制 / 导出 -->
+                        <RowDefinition Height="Auto" />
+                    </Grid.RowDefinitions>
                     <!-- 标题行 + 自绘关闭按钮 -->
-                    <Grid>
+                    <Grid Grid.Row="0">
                         <TextBlock x:Name="TitleText"
                                    FontSize="{StaticResource FontSizeTitle}"
                                    FontWeight="SemiBold"
@@ -108,7 +120,7 @@
                     </Grid>
                     <!-- 全库搜索：输入即搜（250ms 防抖），Enter 立即搜索，Esc 清除；
                          有结果时隐藏 Tab 并显示独立搜索面板（标题/正文/复制导出都跟随）。 -->
-                    <Grid Margin="0,10,0,0">
+                    <Grid Grid.Row="1" Margin="0,10,0,0">
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="*" />
                             <ColumnDefinition Width="Auto" />
@@ -128,8 +140,9 @@
                                 AutomationProperties.AutomationId="BtnSearchClear"
                                 Click="OnSearchClearClick" />
                     </Grid>
-                    <!-- 本周 / 按月（任意年/月）/ 按日期 Tab：每 Tab 顶部统计行（共 N 条）+ 按日分组列表 -->
+                    <!-- 本周 / 按月 / 按年 / 按日期 / 自定义 Tab：每 Tab 顶部统计行（共 N 条）+ 按日分组列表 -->
                     <local:InvokableTabControl x:Name="MainTabs"
+                                Grid.Row="2"
                                 Margin="0,10,0,0"
                                 Style="{StaticResource SummaryTabControlStyle}"
                                 SelectionChanged="OnTabSelectionChanged">
@@ -242,6 +255,77 @@
                                                   PreviewMouseLeftButtonUp="OnDocMouseLeftButtonUp" />
                             </Grid>
                         </TabItem>
+                        <TabItem Header="按年"
+                                 AutomationProperties.AutomationId="TabYear"
+                                 Style="{StaticResource SummaryTabItemStyle}">
+                            <Grid Margin="0,8,0,0">
+                                <Grid.RowDefinitions>
+                                    <RowDefinition Height="Auto" />
+                                    <RowDefinition Height="Auto" />
+                                    <RowDefinition Height="*" />
+                                </Grid.RowDefinitions>
+                                <!-- 年份导航区：◀ 上一年 / 年份文本 / ▶ 下一年（不超过今年） -->
+                                <Grid Grid.Row="0">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <Button x:Name="YearPrevButton"
+                                            Grid.Column="0"
+                                            Content="◀"
+                                            FontSize="13"
+                                            Padding="10,2"
+                                            ToolTip="上一年"
+                                            AutomationProperties.AutomationId="BtnYearPrev"
+                                            Click="OnYearPrevClick" />
+                                    <TextBlock x:Name="YearNavLabel"
+                                               Grid.Column="1"
+                                               HorizontalAlignment="Center"
+                                               VerticalAlignment="Center"
+                                               FontWeight="SemiBold"
+                                               AutomationProperties.AutomationId="YearNavLabel" />
+                                    <Button x:Name="YearNextButton"
+                                            Grid.Column="2"
+                                            Content="▶"
+                                            FontSize="13"
+                                            Padding="10,2"
+                                            ToolTip="下一年（不超过今年）"
+                                            AutomationProperties.AutomationId="BtnYearNext"
+                                            Click="OnYearNextClick" />
+                                </Grid>
+                                <!-- 该年统计行 -->
+                                <TextBlock x:Name="YearStatsText"
+                                           Grid.Row="1"
+                                           Margin="0,4,0,0"
+                                           AutomationProperties.AutomationId="YearStats"
+                                           Foreground="{StaticResource TextSecondaryBrush}"
+                                           FontSize="{StaticResource FontSizeSmall}" />
+                                <!-- 空态：该年无记录 -->
+                                <TextBlock x:Name="YearEmptyHint"
+                                           Grid.Row="2"
+                                           Margin="0,14,0,0"
+                                           HorizontalAlignment="Center"
+                                           Text="该年没有记录"
+                                           AutomationProperties.AutomationId="YearEmptyHint"
+                                           Foreground="{StaticResource TextSecondaryBrush}"
+                                           Visibility="Collapsed" />
+                                <FlowDocumentScrollViewer x:Name="YearDocViewer"
+                                                          Grid.Row="2"
+                                                          AutomationProperties.AutomationId="YearDoc"
+                                                          MaxHeight="320"
+                                                          Margin="0,2,0,0"
+                                                          Padding="0"
+                                                          Background="Transparent"
+                                                          BorderThickness="0"
+                                                          IsSelectionEnabled="True"
+                                                          IsToolBarVisible="False"
+                                                          VerticalScrollBarVisibility="Auto"
+                                                          HorizontalScrollBarVisibility="Hidden"
+                                                          PreviewMouseLeftButtonDown="OnDocMouseLeftButtonDown"
+                                                          PreviewMouseLeftButtonUp="OnDocMouseLeftButtonUp" />
+                            </Grid>
+                        </TabItem>
                         <TabItem Header="按日期"
                                  AutomationProperties.AutomationId="TabDate"
                                  Style="{StaticResource SummaryTabItemStyle}">
@@ -312,9 +396,85 @@
                                                   PreviewMouseLeftButtonUp="OnDocMouseLeftButtonUp" />
                             </Grid>
                         </TabItem>
+                        <TabItem Header="自定义"
+                                 AutomationProperties.AutomationId="TabCustom"
+                                 Style="{StaticResource SummaryTabItemStyle}">
+                            <Grid Margin="0,8,0,0">
+                                <Grid.RowDefinitions>
+                                    <RowDefinition Height="Auto" />
+                                    <RowDefinition Height="Auto" />
+                                    <RowDefinition Height="*" />
+                                </Grid.RowDefinitions>
+                                <!-- 自定义区间：开始 ~ 结束（yyyy-MM-dd），Enter 或「查询」执行 -->
+                                <Grid Grid.Row="0">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBox x:Name="CustomStartBox"
+                                             Grid.Column="0"
+                                             Height="30"
+                                             AutomationProperties.AutomationId="CustomStartBox"
+                                             local:TextBoxEx.Placeholder="开始 yyyy-MM-dd"
+                                             PreviewKeyDown="OnCustomDateBoxKeyDown" />
+                                    <TextBlock Grid.Column="1"
+                                               Text="~"
+                                               Margin="6,0"
+                                               VerticalAlignment="Center"
+                                               Foreground="{StaticResource TextSecondaryBrush}" />
+                                    <TextBox x:Name="CustomEndBox"
+                                             Grid.Column="2"
+                                             Height="30"
+                                             AutomationProperties.AutomationId="CustomEndBox"
+                                             local:TextBoxEx.Placeholder="结束 yyyy-MM-dd"
+                                             PreviewKeyDown="OnCustomDateBoxKeyDown" />
+                                    <Button x:Name="CustomQueryButton"
+                                            Grid.Column="3"
+                                            Content="查询"
+                                            Padding="12,4"
+                                            Margin="8,0,0,0"
+                                            ToolTip="按起止日期查询（结束日含当天）"
+                                            AutomationProperties.AutomationId="BtnCustomQuery"
+                                            Click="OnCustomQueryClick" />
+                                </Grid>
+                                <!-- 该区间统计行 -->
+                                <TextBlock x:Name="CustomStatsText"
+                                           Grid.Row="1"
+                                           Margin="0,4,0,0"
+                                           AutomationProperties.AutomationId="CustomStats"
+                                           Foreground="{StaticResource TextSecondaryBrush}"
+                                           FontSize="{StaticResource FontSizeSmall}" />
+                                <!-- 空态：该区间无记录 -->
+                                <TextBlock x:Name="CustomEmptyHint"
+                                           Grid.Row="2"
+                                           Margin="0,14,0,0"
+                                           HorizontalAlignment="Center"
+                                           Text="该区间没有记录"
+                                           AutomationProperties.AutomationId="CustomEmptyHint"
+                                           Foreground="{StaticResource TextSecondaryBrush}"
+                                           Visibility="Collapsed" />
+                                <FlowDocumentScrollViewer x:Name="CustomDocViewer"
+                                                          Grid.Row="2"
+                                                          AutomationProperties.AutomationId="CustomDoc"
+                                                          MaxHeight="320"
+                                                          Margin="0,2,0,0"
+                                                          Padding="0"
+                                                          Background="Transparent"
+                                                          BorderThickness="0"
+                                                          IsSelectionEnabled="True"
+                                                          IsToolBarVisible="False"
+                                                          VerticalScrollBarVisibility="Auto"
+                                                          HorizontalScrollBarVisibility="Hidden"
+                                                          PreviewMouseLeftButtonDown="OnDocMouseLeftButtonDown"
+                                                          PreviewMouseLeftButtonUp="OnDocMouseLeftButtonUp" />
+                            </Grid>
+                        </TabItem>
                     </local:InvokableTabControl>
                     <!-- 搜索结果面板（搜索激活时替代 TabControl）：跨全年份显示，组头带年份 -->
                     <Grid x:Name="SearchPanel"
+                          Grid.Row="2"
                           Margin="0,10,0,0"
                           Visibility="Collapsed">
                         <Grid.RowDefinitions>
@@ -350,7 +510,8 @@
                                                   PreviewMouseLeftButtonUp="OnDocMouseLeftButtonUp" />
                     </Grid>
                     <!-- 复制（纯文本，无需先导出文件）/ 导出 Markdown -->
-                    <StackPanel Orientation="Horizontal"
+                    <StackPanel Grid.Row="3"
+                                Orientation="Horizontal"
                                 HorizontalAlignment="Right"
                                 Margin="0,12,0,0">
                         <Button x:Name="CopyButton"
@@ -366,7 +527,7 @@
                                 AutomationProperties.AutomationId="BtnExport"
                                 Click="OnExportClick" />
                     </StackPanel>
-                </StackPanel>
+                </Grid>
                 <!-- 年月选择浮层（"按月"页签点月份标题弹出）：◀ 年 ▶ + 12 个月按钮 + 回到本月。
                      PlacementTarget 在代码里指向月份标题按钮；浮层关闭由 StaysOpen=False 负责，
                      Esc 在窗口 PreviewKeyDown 里优先关闭它。 -->

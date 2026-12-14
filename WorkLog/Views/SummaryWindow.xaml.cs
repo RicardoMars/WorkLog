@@ -21,20 +21,22 @@ using SaveFileDialog = Microsoft.Win32.SaveFileDialog;
 namespace WorkLog.Views;
 
 /// <summary>
-/// 汇总窗口（todo 7 + todo 14）：本周/按月（可浏览任意年/月）/按日期 Tab + 按日分组 +
-/// 统计行 + 导出 Markdown。
+/// 汇总窗口（todo 7 + todo 14）：本周/按月（任意年/月）/按年（任意年）/按日期/自定义区间
+/// 五个 Tab + 按日分组 + 统计行 + 导出 Markdown。
 /// 复用 MainWidget 样式常量（圆角卡片、半透明渐变、投影、200ms 淡入）；
-/// 数据来自 EntryStore.GetEntries(WeekRange/MonthRange/单日闭区间)，分组口径与
+/// 数据来自 EntryStore.GetEntries(WeekRange/MonthRange/YearRange/单日/自定义闭区间)，分组口径与
 /// MarkdownReport.BuildMarkdown 同源（组头 `M月d日（周X）· n 条`、条目 `HH:mm 内容`）。
 /// 公开契约（todo 6 OpenSummary 反射接线）：无参构造 + public string SelectedTab
-/// （"week"/"month"/"date"；单例复用与 PositionAnchor 由 MainWidget/TrayService 管理，
+/// （"week"/"month"/"year"/"date"/"custom"；单例复用与 PositionAnchor 由 MainWidget/TrayService 管理，
 /// todo 29：不设 Owner，独立顶层窗口）。
 /// </summary>
 public partial class SummaryWindow : Window
 {
     private const string TabWeek = "week";
     private const string TabMonth = "month";
+    private const string TabYear = "year";
     private const string TabDate = "date";
+    private const string TabCustom = "custom";
 
     private readonly EntryStore _store;
     private string _selectedTab = TabWeek;
@@ -46,6 +48,14 @@ public partial class SummaryWindow : Window
     private List<Entry> _weekEntries = new();
     private List<Entry> _monthEntries = new();
     private List<Entry> _dateEntries = new();
+    /// <summary>按年 Tab 的年份游标：任意年的 1 月 1 日（标题/统计/按日分组/导出都以它为准）。</summary>
+    private DateTime _selectedYear = YearRange.FirstDay(DateTime.Today);
+    /// <summary>按年 Tab 的数据。</summary>
+    private List<Entry> _yearEntries = new();
+    /// <summary>自定义 Tab 当前生效的闭区间（最近一次成功查询；默认本月 1 日 ~ 今天）。</summary>
+    private DateTimeRange _customRange = DateRangeInput.Default(DateTime.Today);
+    /// <summary>自定义 Tab 的数据。</summary>
+    private List<Entry> _customEntries = new();
     private DispatcherTimer? _toastTimer;
 
     // ---- 全库搜索 ----
@@ -92,6 +102,11 @@ public partial class SummaryWindow : Window
         // 这里直接赋值（浮层只在「按月」页签可见时才会被点击，此时目标已存在）。
         MonthPickerPopup.PlacementTarget = MonthNavButton;
 
+        // 自定义区间默认值：本月 1 日 ~ 今天（首次切到该页签就有内容可看，直接可导出）。
+        var defaultRange = DateRangeInput.Default(DateTime.Today);
+        CustomStartBox.Text = defaultRange.Start.ToString("yyyy-MM-dd");
+        CustomEndBox.Text = defaultRange.End.ToString("yyyy-MM-dd");
+
         // 搜索防抖：输入停顿 250ms 后查询（避免逐键查库）；Enter 走 OnSearchBoxKeyDown 立即查询。
         _searchTimer.Tick += (_, _) =>
         {
@@ -118,7 +133,9 @@ public partial class SummaryWindow : Window
             var tab = value switch
             {
                 TabMonth => TabMonth,
+                TabYear => TabYear,
                 TabDate => TabDate,
+                TabCustom => TabCustom,
                 _ => TabWeek,
             };
             // 外部请求「本月汇总」（便签按钮/托盘菜单）语义固定为当前月：每次请求都把月份
@@ -127,13 +144,17 @@ public partial class SummaryWindow : Window
             {
                 _selectedMonth = MonthRange.FirstDay(DateTime.Today);
             }
+            if (tab == TabYear)
+            {
+                _selectedYear = YearRange.FirstDay(DateTime.Today);
+            }
             if (_selectedTab != tab)
             {
                 _selectedTab = tab;
                 if (MainTabs is not null)
                 {
-                    // 触发 SelectionChanged → 刷新对应 Tab（Week=0/Month=1/Date=2）
-                    MainTabs.SelectedIndex = tab == TabMonth ? 1 : tab == TabDate ? 2 : 0;
+                    // 触发 SelectionChanged → 刷新对应 Tab（顺序见 XAML：周/月/年/日/自定义）
+                    MainTabs.SelectedIndex = TabIndexOf(tab);
                 }
             }
             else if (MainTabs is not null)
@@ -143,16 +164,23 @@ public partial class SummaryWindow : Window
         }
     }
 
+    /// <summary>Tab 字符串 → TabControl 索引（必须与 XAML 中 TabItem 定义顺序一致）。</summary>
+    private static int TabIndexOf(string tab) => tab switch
+    {
+        TabMonth => 1,
+        TabYear => 2,
+        TabDate => 3,
+        TabCustom => 4,
+        _ => 0,
+    };
+
     private void OnLoaded(object sender, RoutedEventArgs e)
     {
         // 窗口已可见时 SelectedTab 可能先于 Show 被设置（防御），按需选 Tab 并刷新。
-        if (_selectedTab == TabMonth && MainTabs.SelectedIndex != 1)
+        var index = TabIndexOf(_selectedTab);
+        if (MainTabs.SelectedIndex != index)
         {
-            MainTabs.SelectedIndex = 1;
-        }
-        else if (_selectedTab == TabDate && MainTabs.SelectedIndex != 2)
-        {
-            MainTabs.SelectedIndex = 2;
+            MainTabs.SelectedIndex = index;
         }
         RefreshCurrent();
         FadeIn();
@@ -310,7 +338,9 @@ public partial class SummaryWindow : Window
         _selectedTab = MainTabs.SelectedIndex switch
         {
             1 => TabMonth,
-            2 => TabDate,
+            2 => TabYear,
+            3 => TabDate,
+            4 => TabCustom,
             _ => TabWeek,
         };
         RefreshCurrent();
@@ -323,8 +353,14 @@ public partial class SummaryWindow : Window
             case TabMonth:
                 RefreshMonth();
                 break;
+            case TabYear:
+                RefreshYear();
+                break;
             case TabDate:
                 RefreshDate();
+                break;
+            case TabCustom:
+                RefreshCustom();
                 break;
             default:
                 RefreshWeek();
@@ -470,6 +506,43 @@ public partial class SummaryWindow : Window
         }
     }
 
+    /// <summary>
+    /// 刷新「按年」Tab：所选年份（默认今年，可经 ◀/▶ 翻任意历史年）的闭区间条目 +
+    /// 年份标题 + 统计行 + 空态。组头带年份（跨年不歧义），导出口径与按月同源。
+    /// </summary>
+    private void RefreshYear()
+    {
+        var range = YearRange.Get(_selectedYear);
+        _yearEntries = _store.GetEntries(range.Start, range.End);
+
+        YearNavLabel.Text = YearRange.Label(_selectedYear);
+        YearStatsText.Text = $"共 {_yearEntries.Count} 条";
+        // 未来年份必然为空：当前年就是上限，翻过去只会误导成"数据丢了"。
+        YearNextButton.IsEnabled = YearRange.CanAdvance(_selectedYear, DateTime.Today);
+        bool empty = _yearEntries.Count == 0;
+        YearEmptyHint.Visibility = empty ? Visibility.Visible : Visibility.Collapsed;
+        YearDocViewer.Visibility = empty ? Visibility.Collapsed : Visibility.Visible;
+        BuildDocument(YearDocViewer, _yearEntries, includeYear: true);
+        TitleText.Text = $"📊 {YearRange.Label(_selectedYear)}汇总";
+    }
+
+    // ---------------- 年份导航（◀/▶ 任意年） ----------------
+
+    private void OnYearPrevClick(object sender, RoutedEventArgs e) => MoveYear(-1);
+
+    private void OnYearNextClick(object sender, RoutedEventArgs e) => MoveYear(1);
+
+    /// <summary>翻年份：向未来必须仍在当前年之前（当前年即上限，不翻进空年）。</summary>
+    private void MoveYear(int delta)
+    {
+        if (delta > 0 && !YearRange.CanAdvance(_selectedYear, DateTime.Today))
+        {
+            return;
+        }
+        _selectedYear = YearRange.Shift(_selectedYear, delta);
+        RefreshYear();
+    }
+
     // ---------------- 按日期浏览（todo 14） ----------------
 
     private void OnDatePrevClick(object sender, RoutedEventArgs e)
@@ -505,6 +578,49 @@ public partial class SummaryWindow : Window
         DateDocViewer.Visibility = _dateEntries.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
         BuildDocument(DateDocViewer, _dateEntries);
         TitleText.Text = $"📊 {DateNavLabel.Text}";
+    }
+
+    // ---------------- 自定义区间（任意开始/结束日期，结束日含当天） ----------------
+
+    private void OnCustomQueryClick(object sender, RoutedEventArgs e) => RunCustomQuery();
+
+    /// <summary>日期框内 Enter = 立即查询（与「查询」按钮同一路径）。</summary>
+    private void OnCustomDateBoxKeyDown(object sender, KeyEventArgs e)
+    {
+        if (e.Key != Key.Enter)
+        {
+            return;
+        }
+        e.Handled = true;
+        RunCustomQuery();
+    }
+
+    /// <summary>解析起止日期并刷新；格式/顺序错误用自绘 Toast 提示，不弹原生对话框。</summary>
+    private void RunCustomQuery()
+    {
+        if (!DateRangeInput.TryParse(CustomStartBox.Text, CustomEndBox.Text, out var range, out var error))
+        {
+            ShowToast(error);
+            return;
+        }
+        _customRange = range;
+        RefreshCustom();
+    }
+
+    /// <summary>
+    /// 刷新「自定义」Tab：最近一次成功查询的闭区间条目（结束日含当天 23:59:59.999）+
+    /// 统计行 + 空态；组头带年份（区间可能跨年）。查询失败不会改动当前展示的数据。
+    /// </summary>
+    private void RefreshCustom()
+    {
+        _customEntries = _store.GetEntries(_customRange.Start, _customRange.End);
+        var label = $"{_customRange.Start:yyyy-MM-dd} ~ {_customRange.End:yyyy-MM-dd}";
+        CustomStatsText.Text = $"共 {_customEntries.Count} 条";
+        bool empty = _customEntries.Count == 0;
+        CustomEmptyHint.Visibility = empty ? Visibility.Visible : Visibility.Collapsed;
+        CustomDocViewer.Visibility = empty ? Visibility.Collapsed : Visibility.Visible;
+        BuildDocument(CustomDocViewer, _customEntries, includeYear: true);
+        TitleText.Text = $"📊 {label}";
     }
 
     /// <summary>
@@ -727,6 +843,27 @@ public partial class SummaryWindow : Window
                     MarkdownReport.BuildPlainText(_monthEntries, title, ""),
                     $"工作日志-{MonthRange.FileStamp(_selectedMonth)}.md",
                     _monthEntries.Count);
+            }
+            case TabYear:
+            {
+                // 按年导出：标题与文件名都是整年（组头带年份，跨年不歧义）。
+                var title = $"{YearRange.Label(_selectedYear)}工作日志";
+                return (
+                    MarkdownReport.BuildMarkdown(_yearEntries, title, "", includeYear: true),
+                    MarkdownReport.BuildPlainText(_yearEntries, title, "", includeYear: true),
+                    $"工作日志-{YearRange.FileStamp(_selectedYear)}.md",
+                    _yearEntries.Count);
+            }
+            case TabCustom:
+            {
+                // 自定义区间：标题带起止日期；文件名同样用起止日期，跨月/跨年都不会重名。
+                var label = $"（{_customRange.Start:yyyy-MM-dd} ~ {_customRange.End:yyyy-MM-dd}）";
+                const string title = "工作日志";
+                return (
+                    MarkdownReport.BuildMarkdown(_customEntries, title, label, includeYear: true),
+                    MarkdownReport.BuildPlainText(_customEntries, title, label, includeYear: true),
+                    $"工作日志-{_customRange.Start:yyyy-MM-dd}_{_customRange.End:yyyy-MM-dd}.md",
+                    _customEntries.Count);
             }
             case TabDate:
             {

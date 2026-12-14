@@ -191,6 +191,62 @@ public class RangeTests
         Assert.Equal(new DateTime(2025, 2, 28, 23, 59, 59, 999), range.End);
     }
 
+    // ---------- 年游标（汇总「按年」页签：任意年浏览/导出） ----------
+
+    [Fact]
+    public void YearRange_RegularYear_Jan1ToDec31()
+    {
+        var range = YearRange.Get(new DateTime(2026, 7, 15));
+        Assert.Equal(new DateTime(2026, 1, 1, 0, 0, 0), range.Start);
+        Assert.Equal(new DateTime(2026, 12, 31, 23, 59, 59, 999), range.End);
+    }
+
+    [Fact]
+    public void YearRange_AnyDayInYear_SameRange()
+    {
+        Assert.Equal(YearRange.Get(new DateTime(2026, 1, 1)), YearRange.Get(new DateTime(2026, 12, 31)));
+    }
+
+    [Fact]
+    public void YearRange_LeapYear_StillEndsOnDec31()
+    {
+        var range = YearRange.Get(new DateTime(2028, 2, 29));
+        Assert.Equal(new DateTime(2028, 1, 1), range.Start);
+        Assert.Equal(new DateTime(2028, 12, 31, 23, 59, 59, 999), range.End);
+    }
+
+    [Fact]
+    public void YearRange_Shift_ForwardAndBackwardAcrossYear()
+    {
+        Assert.Equal(new DateTime(2027, 1, 1), YearRange.Shift(new DateTime(2026, 12, 31), 1));
+        Assert.Equal(new DateTime(2025, 1, 1), YearRange.Shift(new DateTime(2026, 1, 1), -1));
+    }
+
+    [Fact]
+    public void YearRange_CanAdvance_CurrentYear_False()
+    {
+        Assert.False(YearRange.CanAdvance(new DateTime(2026, 1, 1), new DateTime(2026, 12, 10)));
+    }
+
+    [Fact]
+    public void YearRange_CanAdvance_PastYear_True()
+    {
+        Assert.True(YearRange.CanAdvance(new DateTime(2025, 1, 1), new DateTime(2026, 1, 1)));
+    }
+
+    [Fact]
+    public void YearRange_CanAdvance_FutureYear_False()
+    {
+        Assert.False(YearRange.CanAdvance(new DateTime(2027, 1, 1), new DateTime(2026, 12, 10)));
+    }
+
+    [Fact]
+    public void YearRange_LabelAndFileStamp()
+    {
+        Assert.Equal("2026年", YearRange.Label(new DateTime(2026, 5, 1)));
+        Assert.Equal("2026", YearRange.FileStamp(new DateTime(2026, 5, 1)));
+    }
+
     // ---------- TodayRange ----------
 
     [Fact]
